@@ -1,0 +1,6 @@
+{
+  "name": "WebCraft V - Lush & Swamp Edition",
+  "description": "3D voxel survival sandbox with Tier-5 atmospheric lighting, voxel ambient occlusion, diverse flora, fallen logs, swamps, and lily pads.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

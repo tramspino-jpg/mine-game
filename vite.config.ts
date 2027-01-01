@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    base: '/mine-game/',
     plugins: [
       react(),
       tailwindcss(),

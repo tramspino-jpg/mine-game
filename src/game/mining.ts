@@ -47,7 +47,8 @@ export function getDropItemForBlock(blockId: BlockId): ItemId {
     case BLOCKS.LAPIS_ORE:
       return 'lapis';
     case BLOCKS.AMETHYST_BLOCK:
-      return 'amethyst';
+    case BLOCKS.AMETHYST_CLUSTER:
+      return 'amethyst_shard';
     case BLOCKS.DIAMOND_ORE:
     case BLOCKS.DEEPSLATE_DIAMOND_ORE:
       return 'diamond';
@@ -237,7 +238,30 @@ export function getBlockHardness(blockId: BlockId): number {
     case BLOCKS.LAPIS_ORE:
     case BLOCKS.REDSTONE_ORE:
     case BLOCKS.AMETHYST_BLOCK:
+    case BLOCKS.AMETHYST_CLUSTER:
+    case 302:
+    case 303:
+    case 304:
+    case 305:
+    case 306:
+    case 307:
+    case 308:
+    case 309:
+    case 310:
+    case 311:
+    case 312:
+    case 313:
+    case 314:
+    case 315: // BELL
+    case 316: // SCULK_SOIL
+    case 317: // SCULK_STONE
+    case 318: // SCULK_LANTERN
+    case 326: case 327: case 328: case 329: case 330: case 331: case 332: case 336: // Stone/metal stairs
       return 1.85;
+    case 319: case 320: case 321: case 322: case 323: case 324: case 325: // Wood stairs
+      return 1.1;
+    case 333: case 334: case 335: // Ice stairs
+      return 0.75;
     case BLOCKS.DEEPSLATE:
     case BLOCKS.COBBLED_DEEPSLATE:
     case BLOCKS.IRON_ORE:
@@ -307,6 +331,9 @@ export function getToolSpeedMultiplier(blockId: BlockId, toolId: ItemId | null):
     blockId === BLOCKS.PRISMARINE ||
     blockId === BLOCKS.MAGMA_BLOCK ||
     blockId === BLOCKS.AMETHYST_BLOCK ||
+    blockId === BLOCKS.AMETHYST_CLUSTER ||
+    (blockId >= 302 && blockId <= 318) ||
+    (blockId >= 326 && blockId <= 336) ||
     blockId === BLOCKS.FURNACE ||
     blockId === BLOCKS.FURNACE_LIT ||
     blockId === BLOCKS.COAL_ORE ||
@@ -508,7 +535,34 @@ export function getBlockSampleColor(blockId: BlockId): [number, number, number] 
     case BLOCKS.LAVA:
       return [0.98, 0.42, 0.1];
     case BLOCKS.AMETHYST_BLOCK:
+    case BLOCKS.AMETHYST_CLUSTER:
+    case 302:
+    case 303:
+    case 304:
+    case 305:
+    case 306:
+    case 307:
+    case 308:
+    case 309:
+    case 310:
+    case 311:
+    case 312:
+    case 313:
+    case 314:
       return [0.66, 0.36, 0.92];
+    case 315: // BELL
+      return [0.92, 0.76, 0.24];
+    case 316: // SCULK_SOIL
+    case 317: // SCULK_STONE
+      return [0.08, 0.28, 0.34];
+    case 318: // SCULK_LANTERN
+      return [0.18, 0.86, 0.94];
+    case 319: case 320: case 321: case 322: case 323: case 324: case 325:
+      return [0.58, 0.42, 0.24];
+    case 326: case 327: case 328: case 329: case 330: case 331: case 332: case 336:
+      return [0.52, 0.54, 0.58];
+    case 333: case 334: case 335:
+      return [0.62, 0.88, 0.98];
     case BLOCKS.PRISMARINE:
     case BLOCKS.SEA_LANTERN:
       return [0.38, 0.78, 0.76];

@@ -4,6 +4,10 @@ export function isHoeTool(toolId: ItemId | null): boolean {
   return toolId === 'hoe' || toolId === 'iron_hoe';
 }
 
+export function isBoneMealItem(itemId: ItemId | null): boolean {
+  return itemId === 'bone';
+}
+
 export function canTillBlock(blockId: BlockId): boolean {
   return (
     blockId === BLOCKS.DIRT ||
@@ -42,6 +46,19 @@ export function getNextWheatStage(blockId: BlockId): BlockId | null {
   }
 }
 
+export function applyBoneMealToCrop(blockId: BlockId, roll = Math.random()): BlockId | null {
+  if (blockId === BLOCKS.WHEAT_0) {
+    return roll < 0.65 ? BLOCKS.WHEAT_2 : BLOCKS.WHEAT_1;
+  }
+  if (blockId === BLOCKS.WHEAT_1) {
+    return roll < 0.7 ? BLOCKS.WHEAT_3 : BLOCKS.WHEAT_2;
+  }
+  if (blockId === BLOCKS.WHEAT_2) {
+    return BLOCKS.WHEAT_3;
+  }
+  return null;
+}
+
 export function getWheatHarvestDrops(
   blockId: BlockId,
   roll = Math.random()
@@ -57,4 +74,19 @@ export function getWheatHarvestDrops(
     return [{ itemId: 'wheat_seeds', count: 1 }];
   }
   return [];
+}
+
+export function getCropReplantOutcome(
+  blockId: BlockId,
+  roll = Math.random()
+): { drops: { itemId: ItemId; count: number }[]; replantedBlock: BlockId } | null {
+  if (blockId !== BLOCKS.WHEAT_3) return null;
+  const extraSeeds = roll < 0.4 ? 2 : 1;
+  return {
+    drops: [
+      { itemId: 'wheat', count: 1 },
+      { itemId: 'wheat_seeds', count: extraSeeds },
+    ],
+    replantedBlock: BLOCKS.WHEAT_0,
+  };
 }

@@ -7,6 +7,17 @@ import {
 } from './armor';
 import { SoundEngine } from './audio';
 import {
+  DEEP_DARK_BLOCK_IDS,
+  EXHAUSTION_COSTS,
+  EXTRA_500_RECIPES,
+  isWalkableStairBlock,
+  NEW_STAIR_IDS,
+  shouldWakeWarden,
+  WARDEN_MAX_HP,
+  WARDEN_MELEE_DAMAGE,
+  WARDEN_SONIC_DAMAGE,
+} from './deepDarkExpansion';
+import {
   addXp,
   canSprintWithFood,
   computeFallDamage,
@@ -46,9 +57,12 @@ import {
   shouldConsumeDurabilityWithUnbreaking,
 } from './enchanting';
 import {
+  applyBoneMealToCrop,
   canTillBlock,
+  getCropReplantOutcome,
   getNextWheatStage,
   getWheatHarvestDrops,
+  isBoneMealItem,
   isHoeTool,
   isWheatCropBlock,
 } from './farming';
@@ -74,9 +88,12 @@ import {
   canSpawnHostileAt,
   canSpawnHostileInChunk,
   computeSpawnLightLevel,
+  getBreedingFood,
   getMobDrops,
   isBossMobType,
   isDarkEnoughForHostileSpawn,
+  isHostileMobType,
+  isPetHealItem,
   isTamingItem,
   MAX_HOSTILES_PER_CHUNK,
 } from './mobs';
@@ -109,7 +126,15 @@ import {
   sortInventoryEntries,
   swapOrAssignToolbarSlot,
 } from './settings';
-import { ALL_RECIPES, FOREST_SLEEP_RECIPE_COUNT, TOTAL_RECIPE_COUNT } from './recipes5000';
+import {
+  ALL_RECIPES,
+  AMETHYST_500_RECIPE_COUNT,
+  AMETHYST_DEDICATED_RECIPE_COUNT,
+  FOREST_SLEEP_RECIPE_COUNT,
+  getSuggestedRecipes,
+  METAL_500_RECIPE_COUNT,
+  TOTAL_RECIPE_COUNT,
+} from './recipes5000';
 import { parseSaveData, SavedWorldData, serializeSaveData } from './storage';
 import {
   ALL_CARPET_COLORS,
@@ -130,10 +155,12 @@ import {
   isSwordItem,
   SoundMaterial,
 } from './soundProfile';
-import { BLOCK_UVS, ITEM_PIXEL_ART } from './textures';
-import { BLOCKS, CRAFTING_RECIPES, FurnaceSnapshot, GROUND_LEVEL, isOreBlock, ITEM_MAP, ItemId, TREE_SPECIES, WATER_LEVEL } from './types';
+import * as THREE from 'three';
+import { buildChunkMesh } from './chunkMesher';
+import { BLOCK_UVS, ITEM_PIXEL_ART, LEAF_CORE_TILE_MAP } from './textures';
+import { BLOCKS, CHUNK_HEIGHT, CHUNK_SIZE, CRAFTING_RECIPES, FurnaceSnapshot, GROUND_LEVEL, isOreBlock, ITEM_MAP, ItemId, TREE_SPECIES, WATER_LEVEL } from './types';
 import { raycastVoxel } from './voxelRay';
-import { blockIndex, generateChunkData, pickRandomSpawn } from './worldGen';
+import { blockIndex, ChunkData, generateChunkData, pickRandomSpawn } from './worldGen';
 
 test('biomes include plains, swamp, forest, forest_sleep, volcanic lava pool, and ocean with bigger scale', () => {
   assert.equal(getBiomeAt(8, 8), 'plains');
@@ -656,7 +683,7 @@ test('dynamic fog varies smoothly across all 10 biomes, time-of-day phases, alti
     balancedMode: true,
   });
 
-  assert.equal(Object.keys(BIOME_FOG_PROFILES).length, 12);
+  assert.equal(Object.keys(BIOME_FOG_PROFILES).length, 13);
   assert.ok(swampDay.density > plainsDay.density, 'Swamp fog must be thicker than plains');
   assert.ok(swampDay.mistOpacity > plainsDay.mistOpacity, 'Swamp must have thicker low mist');
   assert.ok(volcanicDay.density > swampDay.density, 'Volcanic fog must be densest daytime biome haze');
@@ -1790,7 +1817,285 @@ test('Empty random spawn, jungle/spruce biomes, worm caves, Uint16Array chunk da
   assert.ok(jungleFog.sunIntensity < noonFog.sunIntensity, 'Jungle biome should have cooler, softer shade');
 });
 
+test('Amethyst geodes, blocks 302..314, 50+500 amethyst & 500 metal recipes, recipe suggestions, and hay bale fall damage', () => {
+  assert.equal(AMETHYST_DEDICATED_RECIPE_COUNT, 50, 'Must have 50 dedicated amethyst recipes');
+  assert.equal(AMETHYST_500_RECIPE_COUNT, 500, 'Must have 500 amethyst-ingredient recipes');
+  assert.equal(METAL_500_RECIPE_COUNT, 500, 'Must have 500 iron/copper/gold recipes');
+  assert.ok(TOTAL_RECIPE_COUNT >= 5050, 'Total catalog must be >= 5050');
 
+  for (let id = 302; id <= 314; id++) {
+    assert.ok(ITEM_MAP.has(id), `Missing ITEM_MAP entry for amethyst block ${id}`);
+    assert.ok(BLOCK_UVS[id], `Missing BLOCK_UVS for amethyst block ${id}`);
+    assert.equal(isPreferredTool(id, 'pickaxe'), true, `Amethyst block ${id} should prefer pickaxe`);
+  }
 
+  const emptySug = getSuggestedRecipes({});
+  assert.equal(emptySug.readyNow.length, 0);
+  assert.ok(emptySug.almostReady.length >= 4, 'Empty bag should show starter recipe suggestions');
 
+  const amySug = getSuggestedRecipes({ amethyst_shard: 8, stick: 4, iron_ingot: 3 });
+  assert.ok(amySug.readyNow.length >= 1, 'Populated bag should show craftable suggestions');
+
+  assert.equal(computeFallDamage(10, false, false, true, false), 0, 'Water cancels 100% fall damage');
+  const rawFall = computeFallDamage(10, false, false, false, false);
+  const hayFall = computeFallDamage(10, false, false, false, true);
+  assert.ok(rawFall > 0);
+  assert.equal(hayFall, Math.max(1, Math.floor(rawFall * 0.5)), 'Hay bale halves fall damage');
+
+  let foundGeode = false;
+  let foundBudding = false;
+  for (let cx = -6; cx <= 6 && !foundGeode; cx++) {
+    for (let cz = -6; cz <= 6 && !foundGeode; cz++) {
+      if (Math.abs(cx) <= 1 && Math.abs(cz) <= 1) continue;
+      const ch = generateChunkData(cx, cz);
+      let blk = 0;
+      let cls = 0;
+      let bud = 0;
+      for (let i = 0; i < ch.data.length; i++) {
+        const b = ch.data[i];
+        if (b === BLOCKS.AMETHYST_BLOCK) blk++;
+        else if (b === BLOCKS.AMETHYST_CLUSTER) cls++;
+        else if (b === 302) bud++;
+      }
+      if (blk > 20 && cls > 5) {
+        foundGeode = true;
+        foundBudding = bud > 0;
+      }
+    }
+  }
+  assert.ok(foundGeode, 'Must generate spherical Amethyst Geode with both block & crystal cluster');
+  assert.ok(foundBudding, 'Geode should include Budding Amethyst (302)');
+});
+
+test('deepDarkExpansion: 500 recipes, starfruit, bell, deep_dark biome, sculk_warden boss, exhaustion costs & 18 walkable stairs incl. ice', () => {
+  // 1. Exactly 500 unique valid recipes referencing known items
+  assert.equal(EXTRA_500_RECIPES.length, 500, 'Expected exactly 500 new recipes');
+  const seen = new Set<string>();
+  for (const r of EXTRA_500_RECIPES) {
+    assert.ok(!seen.has(r.id), `Duplicate recipe id: ${r.id}`);
+    seen.add(r.id);
+    assert.ok(ITEM_MAP.has(r.outputId), `Invalid outputId in ${r.id}: ${String(r.outputId)}`);
+    for (const ing of r.ingredients) {
+      assert.ok(ITEM_MAP.has(ing.id), `Invalid ingredient in ${r.id}: ${String(ing.id)}`);
+      assert.ok(ing.count >= 1);
+    }
+  }
+
+  // 2. Starfruit food definition + Bell & Deep Dark blocks + 18 walkable stairs registered with UVs
+  const starfruit = ITEM_MAP.get('starfruit');
+  assert.ok(starfruit && starfruit.type === 'food' && (starfruit.heal ?? 0) >= 5);
+  for (let id = 315; id <= 336; id++) {
+    assert.ok(ITEM_MAP.has(id), `Missing ITEM_MAP entry for block ${id}`);
+    assert.ok(BLOCK_UVS[id], `Missing BLOCK_UVS entry for block ${id}`);
+  }
+  assert.equal(NEW_STAIR_IDS.length, 18);
+  for (const sid of NEW_STAIR_IDS) {
+    assert.equal(isWalkableStairBlock(sid), true);
+  }
+  assert.equal(isWalkableStairBlock(DEEP_DARK_BLOCK_IDS.ICE_STAIRS), true);
+  assert.equal(isWalkableStairBlock(DEEP_DARK_BLOCK_IDS.PACKED_ICE_STAIRS), true);
+  assert.equal(isWalkableStairBlock(DEEP_DARK_BLOCK_IDS.BLUE_ICE_STAIRS), true);
+  assert.equal(isWalkableStairBlock(BLOCKS.LADDER), false, 'Ladders are not walkable stairs');
+
+  // 3. Vibration wake-up logic & Warden boss stats/drops
+  assert.equal(WARDEN_MAX_HP, 250);
+  assert.ok(WARDEN_MELEE_DAMAGE >= 8 && WARDEN_SONIC_DAMAGE >= 6);
+  const w1 = shouldWakeWarden(1.0, 0.0, true, false, 0);
+  assert.equal(w1.wake, false);
+  assert.ok(w1.nextNoise >= 1.0);
+  const w2 = shouldWakeWarden(1.2, w1.nextNoise, true, false, 0);
+  assert.equal(w2.wake, true, 'Accumulated vibrations on sculk must wake Warden');
+  assert.equal(shouldWakeWarden(3.0, 0, false, false, 0).wake, false, 'Noise outside sculk must not wake Warden');
+  assert.equal(isBossMobType('sculk_warden'), true);
+  assert.equal(isHostileMobType('sculk_warden'), true);
+  const wardenDrops = getMobDrops('sculk_warden');
+  assert.ok(wardenDrops.includes('starfruit'));
+  assert.ok(wardenDrops.includes(DEEP_DARK_BLOCK_IDS.BELL));
+
+  // 4. Exhaustion drain rates positive for every non-walking action
+  assert.ok(EXHAUSTION_COSTS.sprintPerSec > 0);
+  assert.ok(EXHAUSTION_COSTS.jump > 0);
+  assert.ok(EXHAUSTION_COSTS.minePerSec > 0);
+  assert.ok(EXHAUSTION_COSTS.breakBlock > 0);
+  assert.ok(EXHAUSTION_COSTS.attack > 0);
+  assert.ok(EXHAUSTION_COSTS.swimPerSec > 0);
+
+  // 5. Deep Dark showcase biome generates SCULK_SOIL, SCULK_STONE, SCULK_LANTERN & BELL
+  assert.equal(getBiomeAt(-44, 46), 'deep_dark');
+  let sculkSoilCount = 0;
+  let lanternCount = 0;
+  let bellCount = 0;
+  for (let cx = -4; cx <= -2; cx++) {
+    for (let cz = 2; cz <= 4; cz++) {
+      const ch = generateChunkData(cx, cz);
+      for (let i = 0; i < ch.data.length; i++) {
+        if (ch.data[i] === DEEP_DARK_BLOCK_IDS.SCULK_SOIL) sculkSoilCount++;
+        else if (ch.data[i] === DEEP_DARK_BLOCK_IDS.SCULK_LANTERN) lanternCount++;
+        else if (ch.data[i] === DEEP_DARK_BLOCK_IDS.BELL) bellCount++;
+      }
+    }
+  }
+  assert.ok(sculkSoilCount > 20, 'Deep dark biome must contain SCULK_SOIL');
+  assert.ok(lanternCount > 0, 'Deep dark biome must generate SCULK_LANTERN pillars');
+  assert.ok(bellCount > 0, 'Deep dark sanctuary must include a hanging BELL');
+});
+
+test('expanded farming (bone meal + auto-replant), fox taming/healing, and richer 5-profession trades work cleanly', () => {
+  // 1. Bone meal accelerates crops & mature wheat right-click auto-replants
+  assert.equal(isBoneMealItem('bone'), true);
+  assert.equal(isBoneMealItem('wheat_seeds'), false);
+  assert.equal(applyBoneMealToCrop(BLOCKS.WHEAT_0, 0.2), BLOCKS.WHEAT_2);
+  assert.equal(applyBoneMealToCrop(BLOCKS.WHEAT_0, 0.9), BLOCKS.WHEAT_1);
+  assert.equal(applyBoneMealToCrop(BLOCKS.WHEAT_1, 0.3), BLOCKS.WHEAT_3);
+  assert.equal(applyBoneMealToCrop(BLOCKS.WHEAT_2, 0.9), BLOCKS.WHEAT_3);
+  assert.equal(applyBoneMealToCrop(BLOCKS.WHEAT_3), null);
+
+  assert.equal(getCropReplantOutcome(BLOCKS.WHEAT_2), null);
+  const harvest = getCropReplantOutcome(BLOCKS.WHEAT_3, 0.2);
+  assert.ok(harvest);
+  assert.equal(harvest.replantedBlock, BLOCKS.WHEAT_0);
+  assert.deepEqual(harvest.drops, [
+    { itemId: 'wheat', count: 1 },
+    { itemId: 'wheat_seeds', count: 2 },
+  ]);
+
+  // 2. Fox taming, breeding, and wolf/fox food healing
+  assert.equal(isTamingItem('fox', 'starfruit'), true);
+  assert.equal(isTamingItem('fox', 'honeycomb'), true);
+  assert.equal(isTamingItem('fox', 'cooked_chicken'), true);
+  assert.equal(isTamingItem('fox', 'wheat'), false);
+  assert.ok(getBreedingFood('fox').includes('honeycomb'));
+  assert.equal(canBreedMobWithItem('fox', 'honeycomb', false), false);
+  assert.equal(canBreedMobWithItem('fox', 'honeycomb', true), true);
+  assert.equal(isPetHealItem('wolf', 'cooked_beef'), true);
+  assert.equal(isPetHealItem('fox', 'cooked_chicken'), true);
+  assert.equal(isPetHealItem('fox', 'stone' as never), false);
+
+  // 3. All 5 villager professions have expanded offers and every offer executes cleanly
+  assert.ok(VILLAGER_PROFESSION_DEFS.farmer.trades.length >= 6);
+  assert.ok(VILLAGER_PROFESSION_DEFS.blacksmith.trades.length >= 5);
+  assert.ok(VILLAGER_PROFESSION_DEFS.librarian.trades.length >= 4);
+  assert.ok(VILLAGER_PROFESSION_DEFS.butcher.trades.length >= 5);
+  assert.ok(VILLAGER_PROFESSION_DEFS.architect.trades.length >= 5);
+
+  let inv = createInitialInventory();
+  inv = addItemToInventory(inv, 'emerald', 10);
+  const afterBoneTrade = executeTrade(inv, 'farmer_em_bone');
+  assert.ok(afterBoneTrade, 'Expected farmer_em_bone trade to succeed');
+  assert.equal(afterBoneTrade.inventory.emerald, 9);
+  assert.equal(afterBoneTrade.inventory.bone, 6);
+
+  const afterHoeTrade = executeTrade(afterBoneTrade, 'farmer_em_hoe');
+  assert.ok(afterHoeTrade, 'Expected farmer_em_hoe trade to succeed');
+  assert.equal(afterHoeTrade.inventory.iron_hoe, 1);
+
+  for (const pKey of VILLAGER_PROFESSION_LIST) {
+    for (const offer of VILLAGER_PROFESSION_DEFS[pKey].trades) {
+      assert.ok(ITEM_MAP.has(offer.costId), `Invalid costId in ${offer.id}`);
+      assert.ok(ITEM_MAP.has(offer.rewardId), `Invalid rewardId in ${offer.id}`);
+    }
+  }
+});
+
+test('leaf canopies emit an opaque recessed inner foliage core so transparent leaf cutouts are never hollow', () => {
+  const leafIds = [
+    BLOCKS.LEAVES,
+    BLOCKS.BIRCH_LEAVES,
+    BLOCKS.SLEEP_LEAVES_YELLOW,
+    BLOCKS.SLEEP_LEAVES_ORANGE,
+    BLOCKS.SLEEP_LEAVES_RED,
+    BLOCKS.SNOW_LEAVES,
+    BLOCKS.PALM_LEAVES,
+    BLOCKS.SAKURA_LEAVES,
+    BLOCKS.SWAMP_LEAVES,
+    BLOCKS.SPRUCE_LEAVES,
+    BLOCKS.DARK_OAK_LEAVES,
+    BLOCKS.ACACIA_LEAVES,
+    EXTRA_BLOCK_IDS.JUNGLE_LEAVES,
+  ];
+  const usedCoords = new Set<string>();
+  const reservedRow12Cols = new Set([0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11]);
+  for (const leafId of leafIds) {
+    const coord = LEAF_CORE_TILE_MAP[leafId];
+    assert.ok(coord, `Missing LEAF_CORE_TILE_MAP entry for leaf block ${leafId}`);
+    assert.equal(coord[1], 12, `Expected Row 12 for leaf core tile ${leafId}`);
+    assert.ok(!reservedRow12Cols.has(coord[0]), `Leaf core col ${coord[0]} collides with existing Row 12 item/block`);
+    const key = `${coord[0]},${coord[1]}`;
+    assert.ok(!usedCoords.has(key), `Duplicate leaf core atlas coordinate ${key}`);
+    usedCoords.add(key);
+  }
+
+  // Construct a minimal chunk containing a 2x1x1 leaf pair above y=140
+  const data = new Uint16Array(CHUNK_SIZE * CHUNK_SIZE * CHUNK_HEIGHT);
+  const y = 140;
+  data[blockIndex(5, y, 5)] = BLOCKS.LEAVES;
+  data[blockIndex(6, y, 5)] = BLOCKS.SAKURA_LEAVES;
+  const chunk: ChunkData = {
+    cx: 0,
+    cz: 0,
+    data,
+    biomeGrid: new Array(256).fill('plains'),
+    minY: y - 1,
+    maxY: y + 1,
+    entitiesSpawned: true,
+    dirty: false,
+    mesh: new THREE.Group(),
+  };
+
+  const opaqueMat = new THREE.MeshBasicMaterial();
+  const cutoutMat = new THREE.MeshBasicMaterial();
+  const waterMat = new THREE.MeshBasicMaterial();
+  const group = buildChunkMesh(
+    chunk,
+    (gx, gy, gz) => {
+      if (gx < 0 || gx >= CHUNK_SIZE || gz < 0 || gz >= CHUNK_SIZE || gy < 0 || gy >= CHUNK_HEIGHT) return BLOCKS.AIR;
+      return data[blockIndex(gx, gy, gz)];
+    },
+    { opaque: opaqueMat, cutout: cutoutMat, water: waterMat }
+  );
+
+  const meshes = group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh);
+  const cutoutMesh = meshes.find((m) => m.material === cutoutMat);
+  const opaqueMesh = meshes.find((m) => m.material === opaqueMat);
+  assert.ok(cutoutMesh, 'Expected cutout outer leaf mesh');
+  assert.ok(opaqueMesh, 'Expected opaque inner leaf core mesh');
+
+  // 2 adjacent leaves have 10 exposed faces -> 10 cutout quads and 10 opaque core quads
+  const cutoutIdx = cutoutMesh.geometry.getIndex()!;
+  const opaqueIdx = opaqueMesh.geometry.getIndex()!;
+  assert.equal(cutoutIdx.count, 10 * 6);
+  assert.equal(opaqueIdx.count, 10 * 6);
+
+  // Verify core x positions span [5.12 .. 6.88] seamlessly across x=6 seam (flush at x=6) and inset 0.12 on air sides
+  const pos = opaqueMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const py = pos.getY(i);
+    const pz = pos.getZ(i);
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (py < minY) minY = py;
+    if (py > maxY) maxY = py;
+    if (pz < minZ) minZ = pz;
+    if (pz > maxZ) maxZ = pz;
+  }
+  assert.ok(Math.abs(minX - 5.12) < 1e-4, `Expected core minX 5.12, got ${minX}`);
+  assert.ok(Math.abs(maxX - 6.88) < 1e-4, `Expected core maxX 6.88, got ${maxX}`);
+  assert.ok(Math.abs(minY - (y + 0.12)) < 1e-4);
+  assert.ok(Math.abs(maxY - (y + 0.88)) < 1e-4);
+  assert.ok(Math.abs(minZ - 5.12) < 1e-4);
+  assert.ok(Math.abs(maxZ - 5.88) < 1e-4);
+
+  // Core vertices must have zero wind sway so they never clip through swaying outer cutout faces
+  const swayAttr = opaqueMesh.geometry.getAttribute('aSway') as THREE.BufferAttribute;
+  for (let i = 0; i < swayAttr.count; i++) {
+    assert.equal(swayAttr.getX(i), 0);
+  }
+});
 

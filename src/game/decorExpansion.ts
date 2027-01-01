@@ -1,3 +1,5 @@
+import { AMETHYST_BLOCK_IDS, AMETHYST_EXTRA_ITEMS } from './amethystExpansion';
+import { DEEP_DARK_BLOCK_IDS, DEEP_DARK_ITEMS } from './deepDarkExpansion';
 import type { CraftingRecipe, ItemDef, ItemId, TradeOffer } from './types';
 
 export type VillagerProfession = 'farmer' | 'blacksmith' | 'librarian' | 'butcher' | 'architect';
@@ -57,6 +59,12 @@ export const EXTRA_BLOCK_IDS = {
   WHITE_TERRACOTTA: 291,
   BLUE_TERRACOTTA: 292,
   YELLOW_TERRACOTTA: 293,
+
+  // Amethyst Geode Blocks
+  ...AMETHYST_BLOCK_IDS,
+
+  // Deep Dark, Bell & 18 New Walkable Stairs (incl. Ice!)
+  ...DEEP_DARK_BLOCK_IDS,
 } as const;
 
 export interface CarpetColorDef {
@@ -155,6 +163,18 @@ export const EXTRA_ITEMS: ItemDef[] = [
   { id: EXTRA_BLOCK_IDS.WHITE_TERRACOTTA, name: 'Đất Nung Trắng', role: 'Tường vữa kem ấm cho nhà đẹp', type: 'block', sprite: [21, 14] },
   { id: EXTRA_BLOCK_IDS.BLUE_TERRACOTTA, name: 'Đất Nung Xanh Lam', role: 'Gốm xanh nổi bật xây biệt thự', type: 'block', sprite: [22, 14] },
   { id: EXTRA_BLOCK_IDS.YELLOW_TERRACOTTA, name: 'Đất Nung Vàng', role: 'Gốm vàng nắng ấm áp vùng nhiệt đới', type: 'block', sprite: [23, 14] },
+  { id: 'amethyst_shard' as ItemId, name: 'Mảnh Thạch Anh Tím', role: 'Mảnh tinh thể quý thu hoạch từ hang geode', type: 'item', sprite: [1, 15] },
+  { id: 'amethyst_sword' as ItemId, name: 'Kiếm Tinh Thể Tím', role: 'Vũ khí tinh thể sắc bén phát sáng', type: 'item', sprite: [2, 15] },
+  { id: 'amethyst_pickaxe' as ItemId, name: 'Cúp Tinh Thể Tím', role: 'Dụng cụ khai thác siêu tốc', type: 'item', sprite: [3, 15] },
+  { id: 'amethyst_axe' as ItemId, name: 'Rìu Tinh Thể Tím', role: 'Rìu tinh thể tím chẻ gỗ cực nhanh', type: 'item', sprite: [4, 15] },
+  { id: 'amethyst_shovel' as ItemId, name: 'Xẻng Tinh Thể Tím', role: 'Xẻng tinh thể tím đào đất siêu nhanh', type: 'item', sprite: [5, 15] },
+  { id: 'amethyst_helmet' as ItemId, name: 'Mũ Tinh Thể Tím', role: 'Mũ giáp bảo vệ lấp lánh', type: 'item', sprite: [6, 15] },
+  { id: 'amethyst_chestplate' as ItemId, name: 'Áo Giáp Tinh Thể', role: 'Giáp ngực tinh thể bền bỉ', type: 'item', sprite: [7, 15] },
+  { id: 'amethyst_leggings' as ItemId, name: 'Quần Giáp Tinh Thể', role: 'Quần giáp tinh thể lấp lánh', type: 'item', sprite: [8, 15] },
+  { id: 'amethyst_boots' as ItemId, name: 'Giày Tinh Thể Tím', role: 'Giày tinh thể nhẹ và bền', type: 'item', sprite: [9, 15] },
+  { id: 'amethyst_shield' as ItemId, name: 'Khiên Tinh Thể Tím', role: 'Khiên phản chiếu ánh tím bảo vệ mạnh', type: 'item', sprite: [10, 15] },
+  ...AMETHYST_EXTRA_ITEMS,
+  ...DEEP_DARK_ITEMS,
 ];
 
 export const EXTRA_RECIPES: CraftingRecipe[] = [
@@ -217,7 +237,7 @@ export const VILLAGER_PROFESSION_DEFS: Record<VillagerProfession, VillagerProfes
   farmer: {
     id: 'farmer',
     name: 'Nông Dân',
-    roleDesc: 'Thu mua nông sản & bán bánh mì, bí ngô, rơm',
+    roleDesc: 'Thu mua nông sản & bán phân bón, cuốc, giống quý',
     robeHex: 0x5c7f3b,
     apronHex: 0xc29b59,
     hatHex: 0xdcb963,
@@ -225,9 +245,13 @@ export const VILLAGER_PROFESSION_DEFS: Record<VillagerProfession, VillagerProfes
     trades: [
       { id: 'farmer_wheat_em', costId: 'wheat', costCount: 6, rewardId: 'emerald', rewardCount: 1 },
       { id: 'farmer_pumpkin_em', costId: 108, costCount: 3, rewardId: 'emerald', rewardCount: 1 },
+      { id: 'farmer_wool_em', costId: 'wool', costCount: 6, rewardId: 'emerald', rewardCount: 1 },
       { id: 'farmer_em_bread', costId: 'emerald', costCount: 1, rewardId: 'bread', rewardCount: 4 },
       { id: 'farmer_em_seeds', costId: 'emerald', costCount: 1, rewardId: 'wheat_seeds', rewardCount: 10 },
+      { id: 'farmer_em_bone', costId: 'emerald', costCount: 1, rewardId: 'bone', rewardCount: 6 },
+      { id: 'farmer_em_hoe', costId: 'emerald', costCount: 2, rewardId: 'iron_hoe', rewardCount: 1 },
       { id: 'farmer_em_hay', costId: 'emerald', costCount: 1, rewardId: 107, rewardCount: 4 },
+      { id: 'farmer_em_starfruit', costId: 'emerald', costCount: 4, rewardId: 'starfruit', rewardCount: 1 },
     ],
   },
   blacksmith: {
@@ -240,9 +264,11 @@ export const VILLAGER_PROFESSION_DEFS: Record<VillagerProfession, VillagerProfes
     trimHex: 0x9ca3af,
     trades: [
       { id: 'smith_coal_em', costId: 'coal', costCount: 8, rewardId: 'emerald', rewardCount: 1 },
+      { id: 'smith_copper_em', costId: 'copper_ingot', costCount: 5, rewardId: 'emerald', rewardCount: 1 },
       { id: 'smith_iron_em', costId: 'iron_ingot', costCount: 4, rewardId: 'emerald', rewardCount: 2 },
       { id: 'smith_em_sword', costId: 'emerald', costCount: 3, rewardId: 'sword', rewardCount: 1 },
       { id: 'smith_em_pick', costId: 'emerald', costCount: 3, rewardId: 'iron_pickaxe', rewardCount: 1 },
+      { id: 'smith_em_axe', costId: 'emerald', costCount: 3, rewardId: 'iron_axe', rewardCount: 1 },
       { id: 'smith_em_shield', costId: 'emerald', costCount: 4, rewardId: 'iron_shield', rewardCount: 1 },
       { id: 'smith_em_chest', costId: 'emerald', costCount: 6, rewardId: 'iron_chestplate', rewardCount: 1 },
     ],
@@ -250,7 +276,7 @@ export const VILLAGER_PROFESSION_DEFS: Record<VillagerProfession, VillagerProfes
   librarian: {
     id: 'librarian',
     name: 'Thủ Thư',
-    roleDesc: 'Chuyên sách, kính, lưu ly & bàn phù phép',
+    roleDesc: 'Chuyên sách, kính, thạch anh, đèn & bàn phù phép',
     robeHex: 0xeee8d5,
     apronHex: 0x2f5e8c,
     hatHex: 0xa6262e,
@@ -258,25 +284,30 @@ export const VILLAGER_PROFESSION_DEFS: Record<VillagerProfession, VillagerProfes
     trades: [
       { id: 'lib_wood_em', costId: 28, costCount: 8, rewardId: 'emerald', rewardCount: 1 },
       { id: 'lib_lapis_em', costId: 'lapis', costCount: 5, rewardId: 'emerald', rewardCount: 2 },
+      { id: 'lib_amethyst_em', costId: 'amethyst_shard', costCount: 4, rewardId: 'emerald', rewardCount: 2 },
       { id: 'lib_em_bookshelf', costId: 'emerald', costCount: 2, rewardId: 105, rewardCount: 2 },
       { id: 'lib_em_glass', costId: 'emerald', costCount: 1, rewardId: 48, rewardCount: 12 },
       { id: 'lib_em_lantern', costId: 'emerald', costCount: 2, rewardId: 106, rewardCount: 3 },
+      { id: 'lib_em_silver_lantern', costId: 'emerald', costCount: 3, rewardId: 229, rewardCount: 2 },
       { id: 'lib_em_enchant', costId: 'emerald', costCount: 9, rewardId: 220, rewardCount: 1 },
     ],
   },
   butcher: {
     id: 'butcher',
     name: 'Bán Thịt',
-    roleDesc: 'Thu mua thịt sống, da bò & bán đồ nướng',
+    roleDesc: 'Thu mua thịt sống, da bò & bán đồ nướng, đồ cho thú cưng',
     robeHex: 0x8f2d34,
     apronHex: 0xf1ece4,
     hatHex: 0xe5e0d5,
     trimHex: 0x5c181d,
     trades: [
       { id: 'butcher_meat_em', costId: 'cooked_meat', costCount: 3, rewardId: 'emerald', rewardCount: 1 },
+      { id: 'butcher_raw_beef_em', costId: 'raw_beef', costCount: 5, rewardId: 'emerald', rewardCount: 1 },
       { id: 'butcher_leather_em', costId: 'leather', costCount: 5, rewardId: 'emerald', rewardCount: 1 },
       { id: 'butcher_em_beef', costId: 'emerald', costCount: 1, rewardId: 'cooked_beef', rewardCount: 3 },
       { id: 'butcher_em_pork', costId: 'emerald', costCount: 1, rewardId: 'cooked_pork', rewardCount: 3 },
+      { id: 'butcher_em_chicken', costId: 'emerald', costCount: 1, rewardId: 'cooked_chicken', rewardCount: 4 },
+      { id: 'butcher_em_bone', costId: 'emerald', costCount: 1, rewardId: 'bone', rewardCount: 5 },
       { id: 'butcher_em_honey', costId: 'emerald', costCount: 2, rewardId: 'honeycomb', rewardCount: 2 },
     ],
   },
@@ -293,6 +324,8 @@ export const VILLAGER_PROFESSION_DEFS: Record<VillagerProfession, VillagerProfes
       { id: 'arch_wood_em', costId: 4, costCount: 10, rewardId: 'emerald', rewardCount: 1 },
       { id: 'arch_em_marble', costId: 'emerald', costCount: 2, rewardId: 242, rewardCount: 8 },
       { id: 'arch_em_roof', costId: 'emerald', costCount: 2, rewardId: 245, rewardCount: 10 },
+      { id: 'arch_em_pillar', costId: 'emerald', costCount: 2, rewardId: EXTRA_BLOCK_IDS.STONE_PILLAR, rewardCount: 6 },
+      { id: 'arch_em_pane', costId: 'emerald', costCount: 1, rewardId: EXTRA_BLOCK_IDS.GLASS_PANE, rewardCount: 12 },
       { id: 'arch_em_carpet_pink', costId: 'emerald', costCount: 1, rewardId: EXTRA_BLOCK_IDS.CARPET_PINK, rewardCount: 6 },
       { id: 'arch_em_carpet_blue', costId: 'emerald', costCount: 1, rewardId: EXTRA_BLOCK_IDS.CARPET_BLUE, rewardCount: 6 },
       { id: 'arch_em_arch', costId: 'emerald', costCount: 2, rewardId: EXTRA_BLOCK_IDS.STONE_ARCH, rewardCount: 4 },

@@ -93,7 +93,6 @@ export const BLOCKS = {
   DEEPSLATE_GOLD_ORE: 70,
   REDSTONE_ORE: 71,
   LAPIS_ORE: 72,
-  AMETHYST_BLOCK: 73,
   MAGMA_BLOCK: 74,
 
   // === Underwater Reef & Aquatic Life ===
@@ -305,7 +304,8 @@ export type BiomeType =
   | 'river'
   | 'sakura_glade'
   | 'jungle'
-  | 'spruce_forest';
+  | 'spruce_forest'
+  | 'deep_dark';
 
 export type DimensionType = 'overworld' | 'nether';
 
@@ -367,6 +367,16 @@ export type ItemId =
   | 'diamond_boots'
   // Buckets
   | 'bucket'
+  | 'amethyst_shard'
+  | 'amethyst_sword'
+  | 'amethyst_pickaxe'
+  | 'amethyst_axe'
+  | 'amethyst_shovel'
+  | 'amethyst_helmet'
+  | 'amethyst_chestplate'
+  | 'amethyst_leggings'
+  | 'amethyst_boots'
+  | 'amethyst_shield'
   | 'water_bucket'
   | 'lava_bucket'
   // Minerals, Mob Drops, Materials & Fuels
@@ -413,6 +423,7 @@ export type ItemId =
   | 'cooked_fish'
   | 'honeycomb'
   | 'pearl'
+  | 'starfruit'
   // Farming, Portal, Enchanting & Boss Drops
   | 'hoe'
   | 'iron_hoe'
@@ -613,6 +624,7 @@ export const ITEMS: ItemDef[] = [
   { id: BLOCKS.REDSTONE_ORE, name: 'Quặng Hồng Thạch', role: 'Phát sáng · Rơi Bột Hồng Thạch', type: 'block', sprite: [18, 3] },
   { id: BLOCKS.LAPIS_ORE, name: 'Quặng Lưu Ly', role: 'Rơi Lưu Ly Xanh', type: 'block', sprite: [19, 3] },
   { id: BLOCKS.AMETHYST_BLOCK, name: 'Khối Thạch Anh Tím', role: 'Động tinh thể lấp lánh', type: 'block', sprite: [20, 3] },
+  { id: BLOCKS.AMETHYST_CLUSTER, name: 'Tinh Thể Tím Lấp Lánh', role: 'Cụm tinh thể thạch anh tím lấp lánh sao sáng', type: 'block', sprite: [0, 15] },
   { id: BLOCKS.MAGMA_BLOCK, name: 'Đá Dung Nham', role: 'Sàn hang núi lửa nóng rực', type: 'block', sprite: [21, 3] },
 
   // === Underwater Reef & Aquatic Life (Row 3 cols 22..27) ===
@@ -1029,7 +1041,7 @@ export interface BossHUDInfo {
   name: string;
   hp: number;
   maxHp: number;
-  type: 'elder_guardian' | 'lava_overlord';
+  type: 'elder_guardian' | 'lava_overlord' | 'sculk_warden';
 }
 
 export interface DamagePopup {

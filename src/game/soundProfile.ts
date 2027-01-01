@@ -95,6 +95,7 @@ const WOOD_BLOCKS: ReadonlySet<number> = new Set([
   BLOCKS.WOOD_CHAIR,
   BLOCKS.WOOD_TABLE,
   BLOCKS.BARREL_DECOR,
+  319, 320, 321, 322, 323, 324, 325,
 ]);
 
 const LEAF_BLOCKS: ReadonlySet<number> = new Set([
@@ -150,6 +151,9 @@ const ICE_CRYSTAL_BLOCKS: ReadonlySet<number> = new Set([
   BLOCKS.DARK_CRYSTAL_LAMP,
   BLOCKS.DARK_CRYSTAL_ORE,
   BLOCKS.AMETHYST_BLOCK,
+  BLOCKS.AMETHYST_CLUSTER,
+  302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314,
+  318, 333, 334, 335,
   BLOCKS.CRYSTAL_PILLAR,
   BLOCKS.QUARTZ_BLOCK,
   BLOCKS.QUARTZITE,
@@ -168,6 +172,7 @@ const METAL_BLOCKS: ReadonlySet<number> = new Set([
   BLOCKS.TITANIUM_BEACON,
   BLOCKS.LAMP_POST,
   BLOCKS.RAIL,
+  315, 332,
 ]);
 
 const SNOW_SOFT_BLOCKS: ReadonlySet<number> = new Set([

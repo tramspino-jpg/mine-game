@@ -52,16 +52,18 @@ export function getCraftBonusChance(level: number): number {
   return Math.min(0.35, Math.max(0, (lvl - 1) * 0.03));
 }
 
-/** Computes Survival fall damage. Water, flying, creative, or short drops (<= 3.5) deal 0. */
+/** Computes Survival fall damage. Water, flying, creative, or short drops (<= 3.5) deal 0; hay bales halve damage. */
 export function computeFallDamage(
   fallDistance: number,
   isCreative: boolean,
   isFlying: boolean,
-  landedInWater: boolean
+  landedInWater: boolean,
+  landedOnHayBale = false
 ): number {
   if (isCreative || isFlying || landedInWater) return 0;
   if (!Number.isFinite(fallDistance) || fallDistance <= 3.5) return 0;
-  return Math.max(1, Math.min(10, Math.floor(fallDistance - 3)));
+  const raw = Math.max(1, Math.min(10, Math.floor(fallDistance - 3)));
+  return landedOnHayBale ? Math.max(1, Math.floor(raw * 0.5)) : raw;
 }
 
 export const SPRINT_FOOD_DRAIN_PER_SEC = 0.24;

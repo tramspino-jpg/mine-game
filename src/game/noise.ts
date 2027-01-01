@@ -117,6 +117,7 @@ export function getBiomeAt(gx: number, gz: number): BiomeType {
   if (Math.hypot(gx - 36, gz + 30) < 20) return 'sakura_glade';
   if (Math.hypot(gx - 8, gz + 48) < 25) return 'snow';
   if (Math.hypot(gx - 48, gz - 42) < 22) return 'desert';
+  if (Math.hypot(gx + 44, gz - 46) < 18) return 'deep_dark';
 
   // Winding river bands outside spawn showcase
   const riverVal = Math.abs(noise3D(gx * 0.0072 + 19.3, 0.4, gz * 0.0072 - 27.1));
@@ -132,6 +133,9 @@ export function getBiomeAt(gx: number, gz: number): BiomeType {
   if (continent < -0.22) return 'ocean';
   if (temp > 0.28 && moisture < -0.05 && hash2D(Math.floor(gx / 64), Math.floor(gz / 64), 701) < 0.34) {
     return 'volcanic';
+  }
+  if (temp < -0.08 && moisture < -0.14 && hash2D(Math.floor(gx / 80), Math.floor(gz / 80), 919) < 0.26) {
+    return 'deep_dark';
   }
   if (temp < -0.18) return 'snow';
   if (temp < -0.05 && moisture > 0.02) return 'spruce_forest';
@@ -183,6 +187,8 @@ export function getTerrainHeightAt(gx: number, gz: number, biome?: BiomeType): n
     h = Math.floor(GROUND_LEVEL + 1 + continent * 14 + detail * 4.8);
   } else if (b === 'spruce_forest') {
     h = Math.floor(GROUND_LEVEL + 3 + continent * 15 + detail * 4.5);
+  } else if (b === 'deep_dark') {
+    h = Math.floor(GROUND_LEVEL - 2 + detail * 2.2);
   } else if (b === 'desert') {
     const dunes = Math.abs(noise3D(gx * 0.03, 0, gz * 0.03)) * 12;
     h = Math.floor(GROUND_LEVEL - 1 + dunes + detail * 3);

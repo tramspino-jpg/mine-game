@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import {
   ArmorSlotKey,
@@ -7,6 +6,17 @@ import {
   getTotalArmorPoints,
 } from './armor';
 import { soundEngine } from './audio';
+import {
+  DEEP_DARK_BLOCK_IDS,
+  EXHAUSTION_COSTS,
+  isWalkableStairBlock,
+  shouldWakeWarden,
+  WARDEN_EMERGE_DURATION,
+  WARDEN_MAX_HP,
+  WARDEN_MELEE_DAMAGE,
+  WARDEN_SONIC_COOLDOWN,
+  WARDEN_SONIC_DAMAGE,
+} from './deepDarkExpansion';
 import { classifyBlockSoundMaterial, getWeaponSwishTier, isSwordItem } from './soundProfile';
 import { buildChunkMesh } from './chunkMesher';
 import {
@@ -33,9 +43,12 @@ import {
   shouldConsumeDurabilityWithUnbreaking,
 } from './enchanting';
 import {
+  applyBoneMealToCrop,
   canTillBlock,
+  getCropReplantOutcome,
   getNextWheatStage,
   getWheatHarvestDrops,
+  isBoneMealItem,
   isFarmlandBlock,
   isHoeTool,
   isWheatCropBlock,
@@ -73,10 +86,12 @@ import {
   canSpawnHostileInChunk,
   computeSpawnLightLevel,
   createMobModel,
+  getBreedingFood,
   getMobDrops,
   isBossMobType,
   isDarkEnoughForHostileSpawn,
   isHostileMobType,
+  isPetHealItem,
   isTamingItem,
   MAX_HOSTILES_PER_CHUNK,
   MobEntity,
@@ -95,7 +110,6 @@ import {
   getXpForNextLevel,
   KeybindAction,
   sanitizeSignText,
-  SPRINT_FOOD_DRAIN_PER_SEC,
   yawToBlockFacing,
 } from './progression';
 import { TOTAL_RECIPE_COUNT } from './recipes5000';
@@ -114,6 +128,7 @@ import {
   WorldWaypoint,
 } from './settings';
 import {
+  clearAllWorldSlots,
   clearSavedGame,
   DEFAULT_WORLD_ID,
   deleteWorldSlot,
@@ -196,15 +211,19 @@ interface EngineCallbacks {
 }
 
 const MAX_PARTICLES = 320;
+const MAX_LEAF_DROPS = 96;
 const _vec3A = new THREE.Vector3();
 const _vec3B = new THREE.Vector3();
 const _vec3C = new THREE.Vector3();
 const _mat4 = new THREE.Matrix4();
 const _quat = new THREE.Quaternion();
+const _savedQuat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
 const _color = new THREE.Color();
 const _fogTargetCol = new THREE.Color();
 const _skyTargetCol = new THREE.Color();
+const _skyZenithTarget = new THREE.Color();
+const _skyHorizonTarget = new THREE.Color();
 const _hemiSkyCol = new THREE.Color();
 const _hemiGroundCol = new THREE.Color();
 const _sunTargetCol = new THREE.Color();
@@ -212,6 +231,7 @@ const _mistTargetCol = new THREE.Color();
 const _rayDir = new THREE.Vector3();
 const _box = new THREE.Box3();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _leafEuler = new THREE.Euler(0, 0, 0, 'XYZ');
 
 export class WebCraftEngine {
   private container: HTMLElement;
@@ -222,14 +242,17 @@ export class WebCraftEngine {
   private camera!: THREE.PerspectiveCamera;
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
+  private ambientLight!: THREE.AmbientLight;
   private sky!: Sky;
+  private skyDomeMesh!: THREE.Mesh;
   private sunDiscMesh!: THREE.Mesh;
   private sunGlowMesh!: THREE.Mesh;
   private moonMesh!: THREE.Mesh;
   private moonHaloMesh!: THREE.Mesh;
   private starsPoints!: THREE.Points;
   private cloudGroup!: THREE.Group;
-  private cloudMat!: THREE.MeshStandardMaterial;
+  private cloudMat!: THREE.MeshBasicMaterial;
+  private cloudMatB!: THREE.MeshBasicMaterial;
   private sunShaftGroup!: THREE.Group;
   private sunShaftMats: THREE.MeshBasicMaterial[] = [];
   private mistPlane!: THREE.Mesh;
@@ -253,6 +276,11 @@ export class WebCraftEngine {
   private rainMesh!: THREE.InstancedMesh;
   private rainMat!: THREE.MeshBasicMaterial;
   private rainDrops: { x: number; y: number; z: number; speed: number }[] = [];
+  private crystalSparklePoints: THREE.Points | null = null;
+  private crystalSparklePos!: Float32Array;
+  private crystalSparkleCol!: Float32Array;
+  private crystalSparkleAnchors: { x: number; y: number; z: number; isDiamond: boolean; phase: number }[] = [];
+  private crystalScanTimer = 0;
   private activeVillagerProfession: VillagerProfession = 'farmer';
   private farWireframeGroup!: THREE.Group;
   private farWireframeLine: THREE.LineSegments | null = null;
@@ -272,6 +300,8 @@ export class WebCraftEngine {
     speed: number;
     alt: number;
     flapPhase: number;
+    groundH: number;
+    sampleTimer: number;
   }[] = [];
   private readonly projVec = new THREE.Vector3();
 
@@ -288,10 +318,11 @@ export class WebCraftEngine {
   private particles: Particle[] = [];
   private particleMesh!: THREE.InstancedMesh;
   private particleCursor = 0;
+  private particleColorsDirty = false;
 
-  private opaqueMat!: THREE.MeshStandardMaterial;
-  private cutoutMat!: THREE.MeshStandardMaterial;
-  private waterMat!: THREE.MeshStandardMaterial;
+  private opaqueMat!: THREE.MeshLambertMaterial;
+  private cutoutMat!: THREE.MeshLambertMaterial;
+  private waterMat!: THREE.MeshPhongMaterial;
   private lavaMat!: THREE.MeshStandardMaterial;
   private atlasDataURL = '';
 
@@ -318,8 +349,11 @@ export class WebCraftEngine {
   private mobileMoveY = 0;
   private mobileJumpHeld = false;
   private mobileMineHeld = false;
+  private touchAimNdc: { x: number; y: number } | null = null;
+  private touchRaycaster = new THREE.Raycaster();
+  private touchNdcVec = new THREE.Vector2();
 
-  // Ambient falling leaves, sakura petals & realistic snowfall
+  // Ambient falling leaves, sakura petals & realistic snowfall (1 pooled InstancedMesh draw call)
   private leafSpawnAccum = 0;
   private leafDrops: {
     x: number;
@@ -330,17 +364,16 @@ export class WebCraftEngine {
     vz: number;
     phase: number;
     life: number;
+    scale: number;
+    r: number;
+    g: number;
+    b: number;
     kind: 'oak' | 'birch' | 'yellow' | 'orange' | 'red' | 'sakura' | 'snow';
-    mesh: THREE.Mesh;
   }[] = [];
   private leafGeo!: THREE.PlaneGeometry;
-  private oakLeafMat!: THREE.MeshBasicMaterial;
-  private birchLeafMat!: THREE.MeshBasicMaterial;
-  private sleepYellowLeafMat!: THREE.MeshBasicMaterial;
-  private sleepOrangeLeafMat!: THREE.MeshBasicMaterial;
-  private sleepRedLeafMat!: THREE.MeshBasicMaterial;
-  private sakuraPetalMat!: THREE.MeshBasicMaterial;
-  private snowFlakeMat!: THREE.MeshBasicMaterial;
+  private leafInstanceMesh!: THREE.InstancedMesh;
+  private prevLeafActiveCount = 0;
+  private leafColorsDirty = false;
 
   // Water, Lava, Dark Cave, Cobweb, Sitting, Cold Breath & 3rd-Person Character Rig
   private inLava = false;
@@ -388,8 +421,30 @@ export class WebCraftEngine {
   private nextPopupId = 1;
 
   private uTime = { value: 0 };
+  private uSunDir = { value: new THREE.Vector3(0.45, 0.8, 0.38).normalize() };
+  private uDayFactor = { value: 1.0 };
+  private uCaveMix = { value: 0.0 };
+  private uSkyZenith = { value: new THREE.Color(0x286ed1) };
+  private uSkyHorizon = { value: new THREE.Color(0x9fd2ff) };
+  private uSunGlowCol = { value: new THREE.Color(0xffe4a0) };
+  private uHighDetail = { value: 1.0 };
+  private shadowUpdateAccum = 0;
+  private lastShadowTx = Number.NaN;
+  private lastShadowTz = Number.NaN;
+  private forceShadowRefresh = true;
+  private targetHighlightDirty = true;
+  private targetHighlightTimer = 0;
+  private lastAimPx = Number.NaN;
+  private lastAimPy = Number.NaN;
+  private lastAimPz = Number.NaN;
+  private lastAimQx = Number.NaN;
+  private lastAimQy = Number.NaN;
+  private lastAimQz = Number.NaN;
   private gameState: GameState = 'title';
-  private graphicsQuality: GraphicsQuality = 'ultra';
+  private graphicsQuality: GraphicsQuality = 'balanced';
+  private atlasBumpTexture: THREE.Texture | null = null;
+  private torchUpdateTimer = 0;
+  private cachedTopTorches: { x: number; y: number; z: number }[] = [];
   private nightBrightness = 1.0;
   private settings: UserSettings = { ...DEFAULT_USER_SETTINGS };
   private gameMode: GameMode = 'survival';
@@ -458,6 +513,8 @@ export class WebCraftEngine {
   private onGround = false;
   private coyoteTimer = 0;
   private jumpBuffer = 0;
+  private sculkNoiseLevel = 0;
+  private wardenSpawnCooldown = 0;
   private playerWidth = 0.62;
   private playerHeight = 1.68;
 
@@ -475,6 +532,9 @@ export class WebCraftEngine {
   private interactableMeshes: THREE.Object3D[] = [];
   private chunkBuildQueue: { cx: number; cz: number }[] = [];
   private chunkGenQueue: { cx: number; cz: number }[] = [];
+  private lastVisChunkX = NaN;
+  private lastVisChunkZ = NaN;
+  private lastVisUnderground = false;
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
     this.container = container;
@@ -602,17 +662,21 @@ export class WebCraftEngine {
   }
 
   private initScene() {
+    const startUltra = this.graphicsQuality === 'ultra' && !this.isSoftwareGl;
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: startUltra,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.8;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.toneMappingExposure = 0.94;
+    this.renderer.setPixelRatio(startUltra ? Math.min(window.devicePixelRatio, 1.5) : 1);
     this.renderer.setSize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.uHighDetail.value = startUltra ? 1.0 : 0.0;
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -649,77 +713,158 @@ export class WebCraftEngine {
     this.mistPlane.visible = false;
     this.scene.add(this.mistPlane);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
-
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(72, w / h, 0.1, 460);
+    this.camera = new THREE.PerspectiveCamera(72, w / h, 0.1, startUltra ? 360 : 260);
+    this.camera.rotation.order = 'YXZ';
+    this.camera.up.set(0, 1, 0);
 
-    // Rich blue daytime sky dome (balanced for ACESFilmic tone mapping)
+    // Procedural Atmospheric Gradient Sky Dome (zenith -> horizon scatter -> warm Mie sun aureole)
     this.sky = new Sky();
-    this.sky.scale.setScalar(420);
-    const skyUniforms = this.sky.material.uniforms;
-    skyUniforms['rayleigh'].value = 0.55;
-    skyUniforms['mieCoefficient'].value = 0.002;
-    skyUniforms['mieDirectionalG'].value = 0.8;
-    // Keep Sky mesh hidden so clouds & vivid blue zenith pop cleanly without blowing out white
+    this.sky.scale.setScalar(340);
     this.sky.visible = false;
     this.scene.add(this.sky);
 
-    // Balanced sky/ground fill & softer natural daylight
-    this.hemiLight = new THREE.HemisphereLight(0xa0d2ff, 0x3f542c, 0.42);
+    const skyDomeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uSkyZenith: this.uSkyZenith,
+        uSkyHorizon: this.uSkyHorizon,
+        uSunGlowCol: this.uSunGlowCol,
+        uSunDir: this.uSunDir,
+        uDayFactor: this.uDayFactor,
+        uCaveMix: this.uCaveMix,
+      },
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uSkyZenith;
+        uniform vec3 uSkyHorizon;
+        uniform vec3 uSunGlowCol;
+        uniform vec3 uSunDir;
+        uniform float uDayFactor;
+        uniform float uCaveMix;
+        varying vec3 vWorldDir;
+        void main() {
+          vec3 dir = normalize(vWorldDir);
+          float up = clamp(dir.y, -0.2, 1.0);
+          float zenithBlend = sqrt(max(up, 0.0));
+          vec3 skyCol = mix(uSkyHorizon, uSkyZenith, zenithBlend);
+          float horizonBand = exp(-abs(up) * 7.5) * (1.0 - uCaveMix);
+          skyCol = mix(skyCol, mix(uSkyHorizon, uSunGlowCol, 0.35), horizonBand * 0.45 * (0.4 + 0.6 * uDayFactor));
+          float sunAlign = max(dot(dir, normalize(uSunDir)), 0.0);
+          float s2 = sunAlign * sunAlign;
+          float s4 = s2 * s2;
+          float s16 = s4 * s4 * s4 * s4;
+          float aureole = s4 * s2 * 0.24 + s16 * s4 * 0.34;
+          skyCol += uSunGlowCol * (aureole * (0.25 + 0.75 * uDayFactor) * (1.0 - uCaveMix));
+          float lowerShade = smoothstep(-0.02, -0.35, dir.y);
+          skyCol = mix(skyCol, uSkyHorizon * 0.68, lowerShade * 0.65);
+          gl_FragColor = vec4(skyCol, 1.0);
+        }
+      `,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+    this.skyDomeMesh = new THREE.Mesh(new THREE.SphereGeometry(205, 24, 14), skyDomeMat);
+    this.skyDomeMesh.renderOrder = -10;
+    this.scene.add(this.skyDomeMesh);
+
+    // Balanced sky/ground fill & zero-cost ambient bounce so trees/flowers never go black in shade
+    this.ambientLight = new THREE.AmbientLight(0xeef6ff, 0.52);
+    this.scene.add(this.ambientLight);
+    this.hemiLight = new THREE.HemisphereLight(0xb8dcff, 0x728a58, 0.85);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff0d1, 1.06);
+    this.sunLight = new THREE.DirectionalLight(0xffe48a, 1.38);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
-    this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 210;
-    const d = 42;
+    const shadowSize = startUltra ? 1024 : 768;
+    this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
+    this.sunLight.shadow.camera.near = 8;
+    this.sunLight.shadow.camera.far = 190;
+    const d = startUltra ? 38 : 26;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0012;
-    this.sunLight.shadow.normalBias = 0.065;
+    this.sunLight.shadow.bias = -0.0009;
+    this.sunLight.shadow.normalBias = 0.03;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Ultra-realistic layered Sun with warm corona & atmospheric glare
+    // Photorealistic round limb-darkened Solar Disc (256x256 granulation + warm corona)
     const sunCoreCanvas = document.createElement('canvas');
-    sunCoreCanvas.width = 64;
-    sunCoreCanvas.height = 64;
+    sunCoreCanvas.width = 256;
+    sunCoreCanvas.height = 256;
     const scCtx = sunCoreCanvas.getContext('2d')!;
-    const scGrad = scCtx.createRadialGradient(32, 32, 3, 32, 32, 31);
-    scGrad.addColorStop(0, 'rgba(255, 255, 245, 1)');
-    scGrad.addColorStop(0.45, 'rgba(255, 244, 194, 0.98)');
-    scGrad.addColorStop(0.72, 'rgba(255, 214, 128, 0.55)');
-    scGrad.addColorStop(1, 'rgba(255, 185, 90, 0)');
-    scCtx.fillStyle = scGrad;
-    scCtx.fillRect(0, 0, 64, 64);
+    const cx = 128;
+    const cy = 128;
+    const discR = 76;
+    // Soft inner chromosphere glow around the razor-crisp circular rim
+    const chromoGrad = scCtx.createRadialGradient(cx, cy, discR - 2, cx, cy, 124);
+    chromoGrad.addColorStop(0, 'rgba(255, 224, 130, 0.92)');
+    chromoGrad.addColorStop(0.28, 'rgba(255, 198, 92, 0.36)');
+    chromoGrad.addColorStop(0.65, 'rgba(255, 178, 72, 0.09)');
+    chromoGrad.addColorStop(1, 'rgba(255, 165, 58, 0)');
+    scCtx.fillStyle = chromoGrad;
+    scCtx.fillRect(0, 0, 256, 256);
+
+    // Sharp circular solar photosphere with realistic limb darkening
+    scCtx.save();
+    scCtx.beginPath();
+    scCtx.arc(cx, cy, discR, 0, Math.PI * 2);
+    scCtx.clip();
+    const photoGrad = scCtx.createRadialGradient(cx - 4, cy - 4, 4, cx, cy, discR);
+    photoGrad.addColorStop(0, '#fffff8');
+    photoGrad.addColorStop(0.45, '#fff8d6');
+    photoGrad.addColorStop(0.76, '#ffe58f');
+    photoGrad.addColorStop(0.93, '#ffc857');
+    photoGrad.addColorStop(1, '#ffa836');
+    scCtx.fillStyle = photoGrad;
+    scCtx.fillRect(cx - discR, cy - discR, discR * 2, discR * 2);
+
+    // Subtle organic solar surface granulation & warm plasma mottling
+    for (let i = 0; i < 420; i++) {
+      const a = i * 2.39996;
+      const rr = Math.sqrt((i + 0.5) / 420) * (discR - 3);
+      const gx = cx + Math.cos(a) * rr;
+      const gy = cy + Math.sin(a) * rr;
+      const rad = 2.2 + (i % 5) * 1.1;
+      scCtx.fillStyle = i % 3 === 0 ? 'rgba(255,255,245,0.12)' : 'rgba(255,168,48,0.09)';
+      scCtx.beginPath();
+      scCtx.arc(gx, gy, rad, 0, Math.PI * 2);
+      scCtx.fill();
+    }
+    scCtx.restore();
+
     const sunCoreTex = new THREE.CanvasTexture(sunCoreCanvas);
+    sunCoreTex.colorSpace = THREE.SRGBColorSpace;
     this.sunDiscMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(24, 24),
+      new THREE.PlaneGeometry(34, 34),
       new THREE.MeshBasicMaterial({ map: sunCoreTex, transparent: true, fog: false, depthWrite: false, side: THREE.DoubleSide })
     );
     this.scene.add(this.sunDiscMesh);
 
     const glowCanvas = document.createElement('canvas');
-    glowCanvas.width = 64;
-    glowCanvas.height = 64;
+    glowCanvas.width = 256;
+    glowCanvas.height = 256;
     const gCtx = glowCanvas.getContext('2d')!;
-    const grad = gCtx.createRadialGradient(32, 32, 4, 32, 32, 32);
-    grad.addColorStop(0, 'rgba(255, 246, 206, 0.95)');
-    grad.addColorStop(0.32, 'rgba(255, 224, 146, 0.42)');
-    grad.addColorStop(0.7, 'rgba(255, 198, 112, 0.14)');
-    grad.addColorStop(1, 'rgba(255, 188, 96, 0)');
+    const grad = gCtx.createRadialGradient(128, 128, 10, 128, 128, 128);
+    grad.addColorStop(0, 'rgba(255, 245, 200, 0.85)');
+    grad.addColorStop(0.24, 'rgba(255, 218, 120, 0.42)');
+    grad.addColorStop(0.55, 'rgba(255, 192, 92, 0.14)');
+    grad.addColorStop(1, 'rgba(255, 175, 76, 0)');
     gCtx.fillStyle = grad;
-    gCtx.fillRect(0, 0, 64, 64);
+    gCtx.fillRect(0, 0, 256, 256);
     const sunGlowTex = new THREE.CanvasTexture(glowCanvas);
+    sunGlowTex.colorSpace = THREE.SRGBColorSpace;
     this.sunGlowMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(76, 76),
+      new THREE.PlaneGeometry(116, 116),
       new THREE.MeshBasicMaterial({
         map: sunGlowTex,
         transparent: true,
@@ -797,35 +942,119 @@ export class WebCraftEngine {
     );
     this.scene.add(this.starsPoints);
 
-    // Layered volumetric-style fluffy drifting clouds
-    this.cloudGroup = new THREE.Group();
-    this.cloudMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.94,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0.93,
-      emissive: 0xdbeafe,
-      emissiveIntensity: 0.16,
-    });
-    const cloudUnit = new THREE.BoxGeometry(11, 2.8, 8.5);
-    const cloudTop = new THREE.BoxGeometry(7.2, 1.8, 5.6);
-    for (let i = 0; i < 24; i++) {
-      const cluster = new THREE.Group();
-      const parts = 2 + (i % 4);
-      for (let p = 0; p < parts; p++) {
-        const m = new THREE.Mesh(cloudUnit, this.cloudMat);
-        m.position.set((p - 1) * 6.2, (p % 2) * 0.45, ((p * 3) % 2) * 3.8);
-        m.scale.set(0.85 + (p % 2) * 0.45, 1, 0.9 + ((i + p) % 2) * 0.5);
-        cluster.add(m);
-        if (p % 2 === 0) {
-          const cap = new THREE.Mesh(cloudTop, this.cloudMat);
-          cap.position.set((p - 1) * 6.2, 1.65, ((p * 3) % 2) * 3.8);
-          cluster.add(cap);
-        }
+    // Photorealistic billowing cumulus clouds (2 layered 512x256 sprites gently billboarding from every angle)
+    const buildCumulusTex = (seedOffset: number) => {
+      const cv = document.createElement('canvas');
+      cv.width = 512;
+      cv.height = 256;
+      const c = cv.getContext('2d')!;
+      c.clearRect(0, 0, 512, 256);
+      const puffs: [number, number, number, number, number][] = seedOffset === 0
+        ? [
+            [118, 174, 68, 42, 0.58],
+            [178, 152, 86, 62, 0.78],
+            [248, 128, 96, 78, 0.92],
+            [318, 146, 84, 64, 0.84],
+            [382, 172, 68, 44, 0.56],
+            [208, 114, 66, 56, 0.88],
+            [286, 102, 74, 64, 0.94],
+            [348, 122, 58, 48, 0.72],
+            [148, 138, 56, 46, 0.68],
+          ]
+        : [
+            [126, 170, 74, 46, 0.54],
+            [196, 136, 92, 68, 0.86],
+            [268, 148, 98, 66, 0.82],
+            [344, 138, 86, 62, 0.78],
+            [404, 172, 58, 38, 0.48],
+            [236, 106, 72, 58, 0.92],
+            [308, 116, 64, 52, 0.84],
+            [168, 120, 58, 48, 0.72],
+          ];
+      // Soft cool-slate shadowed cumulus base (gives real-world flat-bottomed convective volume)
+      for (const [px, py, rx, ry, al] of puffs) {
+        c.save();
+        c.translate(px, py + 18);
+        c.scale(1, (ry / rx) * 0.86);
+        const bg = c.createRadialGradient(0, 0, rx * 0.12, 0, 0, rx);
+        bg.addColorStop(0, `rgba(196, 212, 232, ${al * 0.84})`);
+        bg.addColorStop(0.55, `rgba(210, 224, 240, ${al * 0.44})`);
+        bg.addColorStop(1, 'rgba(210, 224, 240, 0)');
+        c.fillStyle = bg;
+        c.beginPath();
+        c.arc(0, 0, rx, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
       }
-      cluster.position.set((Math.random() - 0.5) * 230, 197 + Math.random() * 14, (Math.random() - 0.5) * 230);
-      this.cloudGroup.add(cluster);
+      // Mid-body soft white cloud density
+      for (const [px, py, rx, ry, al] of puffs) {
+        c.save();
+        c.translate(px, py + 2);
+        c.scale(1, ry / rx);
+        const mg = c.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx * 0.98);
+        mg.addColorStop(0, `rgba(248, 250, 255, ${Math.min(0.96, al + 0.08)})`);
+        mg.addColorStop(0.52, `rgba(242, 246, 252, ${al * 0.78})`);
+        mg.addColorStop(0.82, `rgba(232, 240, 250, ${al * 0.28})`);
+        mg.addColorStop(1, 'rgba(232, 240, 250, 0)');
+        c.fillStyle = mg;
+        c.beginPath();
+        c.arc(0, 0, rx * 0.98, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+      }
+      // Bright sunlit puffy crown crests
+      for (const [px, py, rx, ry, al] of puffs) {
+        c.save();
+        c.translate(px - 4, py - 10);
+        c.scale(1, ry / rx);
+        const tg = c.createRadialGradient(-rx * 0.14, -rx * 0.18, rx * 0.05, 0, 0, rx * 0.84);
+        tg.addColorStop(0, `rgba(255, 255, 255, ${Math.min(1, al + 0.14)})`);
+        tg.addColorStop(0.45, `rgba(255, 254, 250, ${al * 0.82})`);
+        tg.addColorStop(0.8, `rgba(248, 250, 255, ${al * 0.26})`);
+        tg.addColorStop(1, 'rgba(248, 250, 255, 0)');
+        c.fillStyle = tg;
+        c.beginPath();
+        c.arc(0, 0, rx * 0.84, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+      }
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    };
+
+    const cloudTexA = buildCumulusTex(0);
+    const cloudTexB = buildCumulusTex(1);
+    this.cloudGroup = new THREE.Group();
+    this.cloudMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: cloudTexA,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+      fog: false,
+      side: THREE.DoubleSide,
+    });
+    const cloudMatB = this.cloudMat.clone();
+    cloudMatB.map = cloudTexB;
+    this.cloudMatB = cloudMatB;
+
+    const cloudGeo = new THREE.PlaneGeometry(78, 39);
+    for (let i = 0; i < 14; i++) {
+      const m = new THREE.Mesh(cloudGeo, i % 2 === 0 ? this.cloudMat : cloudMatB);
+      const scale = 0.8 + (i % 4) * 0.28;
+      m.scale.set(scale, scale * (0.86 + (i % 3) * 0.14), 1);
+      const angle = (i / 14) * Math.PI * 2 + (i % 3) * 0.18;
+      const dist = i % 3 === 0 ? 118 : 148 + (i % 2) * 18;
+      const heightOff = i % 3 === 0 ? 58 + (i % 2) * 14 : 34 + (i % 4) * 9;
+      m.userData = { angle, dist, heightOff, speed: 0.008 + (i % 3) * 0.003 };
+      m.position.set(
+        Math.cos(angle) * dist,
+        142 + heightOff,
+        Math.sin(angle) * dist
+      );
+      m.matrixAutoUpdate = true;
+      this.cloudGroup.add(m);
     }
     this.scene.add(this.cloudGroup);
 
@@ -864,83 +1093,206 @@ export class WebCraftEngine {
     this.scene.add(this.sunShaftGroup);
 
     // Procedural 1024x1024 crisp 16x16-style Minecraft atlas & PBR materials
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = startUltra ? Math.min(4, this.renderer.capabilities.getMaxAnisotropy()) : 1;
     const atlas = createProceduralAtlas(maxAniso);
+    this.atlasBumpTexture = atlas.bumpTexture;
     this.atlasDataURL = atlas.atlasDataURL;
     this.crackTextures = atlas.crackTextures;
     this.callbacks.onAtlasReady(this.atlasDataURL);
 
-    this.opaqueMat = new THREE.MeshStandardMaterial({
+    // Shader-enhanced Terrain Material (fast Lambert lighting + crisp micro-relief + underwater caustics + warm sun bounce)
+    this.opaqueMat = new THREE.MeshLambertMaterial({
       color: 0xffffff,
       map: atlas.colorTexture,
-      bumpMap: atlas.bumpTexture,
-      bumpScale: 0.065,
       vertexColors: true,
-      roughness: 0.9,
-      metalness: 0.03,
-      envMapIntensity: 0.32,
     });
+    this.opaqueMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.uTime;
+      shader.uniforms.uSunDir = this.uSunDir;
+      shader.uniforms.uDayFactor = this.uDayFactor;
+      shader.uniforms.uSunGlowCol = this.uSunGlowCol;
+      shader.uniforms.uHighDetail = this.uHighDetail;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           varying vec3 vWorldPos;
+           varying vec3 vWorldNorm;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+           vWorldNorm = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz);`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform float uTime;
+           uniform vec3 uSunDir;
+           uniform float uDayFactor;
+           uniform vec3 uSunGlowCol;
+           uniform float uHighDetail;
+           varying vec3 vWorldPos;
+           varying vec3 vWorldNorm;`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+           if (uHighDetail > 0.5) {
+             vec3 fp = fract(vWorldPos * 16.0);
+             float bevel = min(min(fp.x, 1.0 - fp.x), min(min(fp.y, 1.0 - fp.y), min(fp.z, 1.0 - fp.z)));
+             diffuseColor.rgb *= 0.965 + smoothstep(0.0, 0.16, bevel) * 0.055;
+           }`
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+           if (uDayFactor > 0.08 && vWorldPos.y < ${WATER_LEVEL.toFixed(1)} + 0.05 && vWorldNorm.y > -0.2) {
+             float wA = sin(vWorldPos.x * 1.85 + uTime * 2.15 + sin(vWorldPos.z * 1.35 - uTime * 1.4));
+             float wB = cos(vWorldPos.z * 1.95 - uTime * 1.85 + cos(vWorldPos.x * 1.25 + uTime * 1.2));
+             float c0 = max(0.0, (wA * wB) * 0.5 + 0.5);
+             float caustic = c0 * c0 * c0;
+             float depthAtten = smoothstep(${WATER_LEVEL.toFixed(1)} - 14.0, ${WATER_LEVEL.toFixed(1)}, vWorldPos.y);
+             totalEmissiveRadiance += vec3(0.18, 0.58, 0.72) * (caustic * 0.34 * depthAtten * (0.35 + 0.65 * uDayFactor));
+           }
+           float sunRim = max(dot(vWorldNorm, normalize(uSunDir)), 0.0);
+           totalEmissiveRadiance += diffuseColor.rgb * uSunGlowCol * (sunRim * 0.065 * uDayFactor);`
+        );
+    };
 
-    this.cutoutMat = new THREE.MeshStandardMaterial({
+    // Foliage, Blossoms & Crops with vertex wind sway + sunlit translucent subsurface scattering
+    this.cutoutMat = new THREE.MeshLambertMaterial({
       color: 0xffffff,
       map: atlas.colorTexture,
       vertexColors: true,
       alphaTest: 0.45,
       side: THREE.DoubleSide,
-      roughness: 0.84,
-      metalness: 0.02,
-      envMapIntensity: 0.28,
     });
     this.cutoutMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.uTime;
+      shader.uniforms.uSunDir = this.uSunDir;
+      shader.uniforms.uDayFactor = this.uDayFactor;
+      shader.uniforms.uSunGlowCol = this.uSunGlowCol;
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
           `#include <common>
            attribute float aSway;
-           uniform float uTime;`
+           uniform float uTime;
+           uniform vec3 uSunDir;
+           varying float vFoliageGlow;`
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
            if (aSway > 0.001) {
-             float wave = sin(uTime * 2.1 + position.x * 0.7 + position.z * 0.6) * aSway;
-             float waveZ = cos(uTime * 1.6 + position.z * 0.8 - position.x * 0.4) * aSway * 0.7;
+             float freq = aSway > 0.16 ? 1.5 : 2.1;
+             float wave = sin(uTime * freq + position.x * 0.72 + position.z * 0.62 + position.y * 0.45) * aSway;
+             float waveZ = cos(uTime * (freq * 0.78) + position.z * 0.8 - position.x * 0.4 + position.y * 0.35) * aSway * 0.72;
              transformed.x += wave;
              transformed.z += waveZ;
-           }`
+           }
+           vec3 wPosCut = (modelMatrix * vec4(transformed, 1.0)).xyz;
+           vec3 viewToSunDir = normalize(cameraPosition - wPosCut);
+           float blDot = max(dot(-viewToSunDir, normalize(uSunDir)), 0.0);
+           float backlit = blDot * blDot * blDot;
+           vFoliageGlow = backlit * (0.28 + step(0.001, aSway) * 0.72);`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform float uDayFactor;
+           uniform vec3 uSunGlowCol;
+           varying float vFoliageGlow;`
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+           totalEmissiveRadiance += diffuseColor.rgb * uSunGlowCol * (vFoliageGlow * 0.32 * uDayFactor);`
         );
     };
 
-    this.waterMat = new THREE.MeshStandardMaterial({
+    // Sparkling Fresnel + Sun-Glint Shader Water (MeshPhongMaterial + animated wave normal sparkles)
+    this.waterMat = new THREE.MeshPhongMaterial({
       color: 0xdff8ff,
       map: atlas.colorTexture,
       vertexColors: true,
       transparent: true,
       opacity: 0.72,
-      roughness: 0.16,
-      metalness: 0.12,
-      emissive: new THREE.Color(0x0c6a8a),
-      emissiveIntensity: 0.18,
-      envMapIntensity: 0.55,
+      shininess: 140,
+      specular: 0xfff3d1,
+      emissive: new THREE.Color(0x0b6482),
+      emissiveIntensity: 0.15,
       side: THREE.DoubleSide,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     this.waterMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.uTime;
+      shader.uniforms.uSunDir = this.uSunDir;
+      shader.uniforms.uDayFactor = this.uDayFactor;
+      shader.uniforms.uSkyHorizon = this.uSkyHorizon;
+      shader.uniforms.uSunGlowCol = this.uSunGlowCol;
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
           `#include <common>
-           uniform float uTime;`
+           uniform float uTime;
+           varying vec3 vWaterWorldPos;
+           varying float vWaterTopFace;`
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-           float w1 = sin(uTime * 2.4 + position.x * 0.85 + position.z * 0.55) * 0.052;
-           float w2 = cos(uTime * 1.9 - position.x * 0.5 + position.z * 0.95) * 0.036;
-           float w3 = sin(uTime * 3.8 + position.x * 1.9 - position.z * 1.6) * 0.018;
-           transformed.y += w1 + w2 + w3;`
+           vWaterTopFace = normal.y > 0.5 ? 1.0 : 0.0;
+           // Only wave top-facing water surfaces so vertical faces touching blocks never z-fight or shimmer
+           if (normal.y > 0.5) {
+             float w1 = sin(uTime * 2.2 + position.x * 0.85 + position.z * 0.55) * 0.032;
+             float w2 = cos(uTime * 1.7 - position.x * 0.5 + position.z * 0.95) * 0.024;
+             float w3 = sin(uTime * 3.4 + position.x * 1.8 - position.z * 1.5) * 0.011;
+             transformed.y += w1 + w2 + w3;
+           }
+           vWaterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform float uTime;
+           uniform vec3 uSunDir;
+           uniform float uDayFactor;
+           uniform vec3 uSkyHorizon;
+           uniform vec3 uSunGlowCol;
+           varying vec3 vWaterWorldPos;
+           varying float vWaterTopFace;`
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+           if (vWaterTopFace > 0.5) {
+             vec3 viewVecW = normalize(cameraPosition - vWaterWorldPos);
+             vec3 rippleN = normalize(vec3(
+               sin(vWaterWorldPos.x * 2.4 + uTime * 2.6 + vWaterWorldPos.z * 0.9) * 0.08,
+               1.0,
+               cos(vWaterWorldPos.z * 2.6 - uTime * 2.2 - vWaterWorldPos.x * 0.8) * 0.08
+             ));
+             float omv = 1.0 - max(dot(viewVecW, rippleN), 0.0);
+             float fresnel = omv * omv * omv;
+             diffuseColor.rgb = mix(diffuseColor.rgb, uSkyHorizon, fresnel * 0.44);
+             diffuseColor.a = clamp(0.62 + fresnel * 0.28, 0.56, 0.88);
+             vec3 halfVecW = normalize(normalize(uSunDir) + viewVecW);
+             float gd = max(dot(rippleN, halfVecW), 0.0);
+             float g2 = gd * gd;
+             float g4 = g2 * g2;
+             float g8 = g4 * g4;
+             float g32 = g8 * g8 * g8 * g8;
+             totalEmissiveRadiance += uSunGlowCol * (g32 * g8 * 0.95 * uDayFactor);
+           }`
         );
     };
 
@@ -969,15 +1321,18 @@ export class WebCraftEngine {
         );
     };
 
-    // Shared falling-leaf, sakura petal & snowfall materials
+    // Single pooled InstancedMesh for all falling oak/birch/autumn/sakura leaves & snowflakes (1 draw call total!)
     this.leafGeo = new THREE.PlaneGeometry(0.18, 0.14);
-    this.oakLeafMat = new THREE.MeshBasicMaterial({ color: 0x5ea334, side: THREE.DoubleSide });
-    this.birchLeafMat = new THREE.MeshBasicMaterial({ color: 0xd9a834, side: THREE.DoubleSide });
-    this.sleepYellowLeafMat = new THREE.MeshBasicMaterial({ color: 0xf4c430, side: THREE.DoubleSide });
-    this.sleepOrangeLeafMat = new THREE.MeshBasicMaterial({ color: 0xf27d16, side: THREE.DoubleSide });
-    this.sleepRedLeafMat = new THREE.MeshBasicMaterial({ color: 0xd6362d, side: THREE.DoubleSide });
-    this.sakuraPetalMat = new THREE.MeshBasicMaterial({ color: 0xf9a8d4, side: THREE.DoubleSide });
-    this.snowFlakeMat = new THREE.MeshBasicMaterial({ color: 0xf8fbff, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
+    const leafPoolMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+    this.leafInstanceMesh = new THREE.InstancedMesh(this.leafGeo, leafPoolMat, MAX_LEAF_DROPS);
+    this.leafInstanceMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.leafInstanceMesh.frustumCulled = false;
+    _mat4.makeScale(0, 0, 0);
+    for (let i = 0; i < MAX_LEAF_DROPS; i++) {
+      this.leafInstanceMesh.setMatrixAt(i, _mat4);
+      this.leafInstanceMesh.setColorAt(i, _color.setRGB(1, 1, 1));
+    }
+    this.scene.add(this.leafInstanceMesh);
 
     // Authentic crisp dark Minecraft target block selection outline
     const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.006, 1.006, 1.006));
@@ -1024,10 +1379,10 @@ export class WebCraftEngine {
     this.handTorchLight = new THREE.PointLight(0xffbe6b, 0, 14, 1.4);
     this.scene.add(this.handTorchLight);
 
-    // Pooled warm dynamic Torchlights (hardware GL only for lossless software GL performance)
+    // Pooled warm dynamic Torchlights (2 lights = 2x faster PBR shading on low-end GPUs)
     if (!this.isSoftwareGl) {
-      for (let i = 0; i < 4; i++) {
-        const pl = new THREE.PointLight(0xffb55c, 0, 11, 1.8);
+      for (let i = 0; i < 2; i++) {
+        const pl = new THREE.PointLight(0xffb55c, 0, 12, 1.7);
         this.scene.add(pl);
         this.torchLights.push(pl);
       }
@@ -1077,6 +1432,47 @@ export class WebCraftEngine {
     }
     this.scene.add(this.rainMesh);
 
+    // Lightweight pooled 4-point twinkling star sparkles for Amethyst Clusters & Diamond Ore
+    {
+      const starCanvas = document.createElement('canvas');
+      starCanvas.width = 32;
+      starCanvas.height = 32;
+      const sctx = starCanvas.getContext('2d')!;
+      const grad = sctx.createRadialGradient(16, 16, 1, 16, 16, 15);
+      grad.addColorStop(0, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.25, 'rgba(240,210,255,0.92)');
+      grad.addColorStop(1, 'rgba(200,140,255,0)');
+      sctx.fillStyle = grad;
+      sctx.beginPath();
+      sctx.moveTo(16, 0);
+      sctx.quadraticCurveTo(18, 14, 32, 16);
+      sctx.quadraticCurveTo(18, 18, 16, 32);
+      sctx.quadraticCurveTo(14, 18, 0, 16);
+      sctx.quadraticCurveTo(14, 14, 16, 0);
+      sctx.closePath();
+      sctx.fill();
+      const starTex = new THREE.CanvasTexture(starCanvas);
+      const maxStars = 42;
+      this.crystalSparklePos = new Float32Array(maxStars * 3);
+      this.crystalSparkleCol = new Float32Array(maxStars * 3);
+      const starGeo = new THREE.BufferGeometry();
+      starGeo.setAttribute('position', new THREE.BufferAttribute(this.crystalSparklePos, 3));
+      starGeo.setAttribute('color', new THREE.BufferAttribute(this.crystalSparkleCol, 3));
+      starGeo.setDrawRange(0, 0);
+      const starMat = new THREE.PointsMaterial({
+        size: 0.42,
+        map: starTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      this.crystalSparklePoints = new THREE.Points(starGeo, starMat);
+      this.crystalSparklePoints.frustumCulled = false;
+      this.scene.add(this.crystalSparklePoints);
+    }
+
     // 3rd-person handsome balanced character rig
     this.playerRig = createPlayerRig();
     this.playerRig.root.visible = false;
@@ -1085,9 +1481,9 @@ export class WebCraftEngine {
     this.updateHandVisual();
     this.updateLeftHandVisual();
 
-    // Pooled InstancedMesh particle ring buffer
+    // Pooled InstancedMesh particle ring buffer (fast Lambert shading)
     const pGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
-    const pMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
+    const pMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     this.particleMesh = new THREE.InstancedMesh(pGeo, pMat, MAX_PARTICLES);
     this.particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.particleMesh.frustumCulled = false;
@@ -1229,11 +1625,12 @@ export class WebCraftEngine {
     } else {
       return;
     }
-    _euler.setFromQuaternion(this.camera.quaternion);
+    _euler.setFromQuaternion(this.camera.quaternion, 'YXZ');
     const sens = 0.0022 * this.settings.mouseSensitivity;
     _euler.y -= dx * sens;
     _euler.x -= dy * sens;
     _euler.x = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, _euler.x));
+    _euler.z = 0;
     this.camera.quaternion.setFromEuler(_euler);
   };
 
@@ -1637,15 +2034,35 @@ export class WebCraftEngine {
   }
 
   public startNewRandomWorld() {
-    clearSavedGame(this.worldId);
+    const id = `slot_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    this.worldId = id;
+    this.worldName = 'Thế Giới Mới';
     this.worldSeed = Math.floor(Math.random() * 99999999) + 1;
     setWorldSeed(this.worldSeed);
+    setActiveWorldId(id);
+    this.gameMode = 'survival';
     this.waypoints = [];
     this.isFlying = false;
     this.clearLoadedWorldState();
     this.resetRun();
     this.setState('playing');
     this.saveNow();
+    this.tryRequestPointerLock();
+  }
+
+  public clearAllSavedWorlds() {
+    clearAllWorldSlots();
+    this.worldId = DEFAULT_WORLD_ID;
+    this.worldName = 'Thế Giới Chính';
+    this.worldSeed = Math.floor(Math.random() * 99999999) + 1;
+    setWorldSeed(this.worldSeed);
+    setActiveWorldId(this.worldId);
+    this.gameMode = 'survival';
+    this.waypoints = [];
+    this.isFlying = false;
+    this.clearLoadedWorldState();
+    this.resetRun();
+    this.emitHUD();
   }
 
   public openChest(key: string) {
@@ -1807,10 +2224,11 @@ export class WebCraftEngine {
 
   public addLookDelta(dx: number, dy: number) {
     if (this.gameState !== 'playing') return;
-    _euler.setFromQuaternion(this.camera.quaternion);
-    _euler.y -= dx * 0.0045;
-    _euler.x -= dy * 0.0045;
+    _euler.setFromQuaternion(this.camera.quaternion, 'YXZ');
+    _euler.y -= dx * 0.0052;
+    _euler.x -= dy * 0.0052;
     _euler.x = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, _euler.x));
+    _euler.z = 0;
     this.camera.quaternion.setFromEuler(_euler);
   }
 
@@ -1826,6 +2244,7 @@ export class WebCraftEngine {
     if (held && this.gameState === 'playing') {
       this.handleWorldInteraction(0);
     } else if (!held) {
+      this.touchAimNdc = null;
       this.resetMining();
     }
   }
@@ -1833,6 +2252,54 @@ export class WebCraftEngine {
   public triggerMobileUse() {
     if (this.gameState === 'playing') {
       this.handleWorldInteraction(2);
+    }
+  }
+
+  private getScreenRayDir(clientX?: number, clientY?: number, out: THREE.Vector3 = _rayDir): THREE.Vector3 {
+    if (clientX !== undefined && clientY !== undefined) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+        const ny = -((clientY - rect.top) / rect.height) * 2 + 1;
+        this.touchNdcVec.set(nx, ny);
+        this.touchRaycaster.setFromCamera(this.touchNdcVec, this.camera);
+        return out.copy(this.touchRaycaster.ray.direction).normalize();
+      }
+    }
+    if (this.touchAimNdc) {
+      this.touchNdcVec.set(this.touchAimNdc.x, this.touchAimNdc.y);
+      this.touchRaycaster.setFromCamera(this.touchNdcVec, this.camera);
+      return out.copy(this.touchRaycaster.ray.direction).normalize();
+    }
+    return this.camera.getWorldDirection(out);
+  }
+
+  public setMobileTouchMine(held: boolean, clientX?: number, clientY?: number) {
+    if (held && clientX !== undefined && clientY !== undefined) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        this.touchAimNdc = {
+          x: ((clientX - rect.left) / rect.width) * 2 - 1,
+          y: -((clientY - rect.top) / rect.height) * 2 + 1,
+        };
+      }
+      this.updateTargetHighlight();
+      if (!this.mobileMineHeld) {
+        this.mobileMineHeld = true;
+        if (this.gameState === 'playing') {
+          this.handleWorldInteraction(0, clientX, clientY);
+        }
+      }
+    } else {
+      this.mobileMineHeld = false;
+      this.touchAimNdc = null;
+      this.resetMining();
+    }
+  }
+
+  public triggerMobileTouchUse(clientX: number, clientY: number) {
+    if (this.gameState === 'playing') {
+      this.handleWorldInteraction(2, clientX, clientY);
     }
   }
 
@@ -1923,13 +2390,27 @@ export class WebCraftEngine {
   private applyGraphicsQuality(next: GraphicsQuality) {
     this.graphicsQuality = next;
     const isUltra = next === 'ultra';
+    this.uHighDetail.value = isUltra ? 1.0 : 0.0;
     if (!this.isSoftwareGl) {
       const sunSinNow = Math.sin(this.timeOfDay);
-      this.renderer.shadowMap.enabled = isUltra;
-      this.sunLight.castShadow = isUltra && this.dimension === 'overworld' && sunSinNow > 0.02;
+      this.renderer.shadowMap.enabled = true;
+      this.sunLight.castShadow = this.dimension === 'overworld' && sunSinNow > 0.02;
+      const targetShadowSize = isUltra ? 1024 : 768;
+      if (this.sunLight.shadow.mapSize.width !== targetShadowSize) {
+        this.sunLight.shadow.mapSize.set(targetShadowSize, targetShadowSize);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+      }
+      const d = isUltra ? 38 : 26;
+      this.sunLight.shadow.camera.left = -d;
+      this.sunLight.shadow.camera.right = d;
+      this.sunLight.shadow.camera.top = d;
+      this.sunLight.shadow.camera.bottom = -d;
+      this.sunLight.shadow.camera.updateProjectionMatrix();
       this.renderer.setPixelRatio(isUltra ? Math.min(window.devicePixelRatio, 1.5) : 1);
+      this.forceShadowRefresh = true;
     }
-    this.camera.far = isUltra ? 460 : 260;
+    this.camera.far = isUltra ? 360 : 260;
     this.camera.updateProjectionMatrix();
   }
 
@@ -2047,10 +2528,28 @@ export class WebCraftEngine {
     }
   }
 
-  public trade(tradeId: string) {
-    const next = executeTrade(this.invState, tradeId);
-    if (next) {
-      this.invState = next;
+  public trade(tradeId: string, repeat = 1) {
+    const times = Math.max(1, Math.min(16, Math.floor(repeat)));
+    let cur = this.invState;
+    let doneCount = 0;
+    for (let i = 0; i < times; i++) {
+      const next = executeTrade(cur, tradeId);
+      if (!next) break;
+      cur = next;
+      doneCount++;
+    }
+    if (doneCount > 0) {
+      this.invState = cur;
+      const xpGain = doneCount * 2;
+      this.awardXp(xpGain);
+      this.addDamagePopup(
+        this.camera.position.x,
+        this.camera.position.y + 0.45,
+        this.camera.position.z,
+        `+${xpGain} XP`,
+        '#34d399',
+        false
+      );
       soundEngine.playPickup();
       this.updateHandVisual();
       this.emitHUD();
@@ -2398,14 +2897,25 @@ export class WebCraftEngine {
     }
     this.spawnY = sy;
 
-    // Orient camera toward the most open neighboring horizon instead of a cliff wall
+    // Orient camera toward the most open neighboring horizon instead of a cliff wall, house, or tree trunk
     let bestYaw = this.spawnYaw;
     let bestScore = Infinity;
+    const eyeY = sy + 2;
     for (let i = 0; i < 8; i++) {
       const ang = (i / 8) * Math.PI * 2;
-      const nearH = getTerrainHeightAt(Math.floor(sx + Math.sin(ang) * 3), Math.floor(sz + Math.cos(ang) * 3));
-      const farH = getTerrainHeightAt(Math.floor(sx + Math.sin(ang) * 9), Math.floor(sz + Math.cos(ang) * 9));
-      const score = Math.max(nearH - sy, 0) * 3 + Math.max(farH - sy, 0) + (nearH - sy) * 0.25;
+      const dx = Math.sin(ang);
+      const dz = Math.cos(ang);
+      const nearH = getTerrainHeightAt(Math.floor(sx + dx * 3), Math.floor(sz + dz * 3));
+      const farH = getTerrainHeightAt(Math.floor(sx + dx * 9), Math.floor(sz + dz * 9));
+      let blockPenalty = 0;
+      for (let step = 1; step <= 5; step++) {
+        const bx = Math.floor(sx + dx * step);
+        const bz = Math.floor(sz + dz * step);
+        if (!isPassableBlock(this.getGlobalBlock(bx, eyeY, bz)) || !isPassableBlock(this.getGlobalBlock(bx, eyeY + 1, bz))) {
+          blockPenalty += (6 - step) * 14;
+        }
+      }
+      const score = blockPenalty + Math.max(nearH - sy, 0) * 3 + Math.max(farH - sy, 0) + (nearH - sy) * 0.25;
       if (score < bestScore) {
         bestScore = score;
         bestYaw = ang;
@@ -2429,6 +2939,19 @@ export class WebCraftEngine {
     const cz = Math.floor(z / CHUNK_SIZE);
     const chunk = this.chunks.get(`${cx},${cz}`);
     if (!chunk) return BLOCKS.AIR;
+    return chunk.data[blockIndex(x - cx * CHUNK_SIZE, y, z - cz * CHUNK_SIZE)];
+  };
+
+  private getMesherBlock = (gx: number, gy: number, gz: number): number => {
+    const x = Math.floor(gx);
+    const y = Math.floor(gy);
+    const z = Math.floor(gz);
+    if (y < 0 || y >= CHUNK_HEIGHT) return BLOCKS.AIR;
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cz = Math.floor(z / CHUNK_SIZE);
+    const chunk = this.chunks.get(`${cx},${cz}`);
+    // Treat unloaded neighbor rock strata below sea level as opaque stone to prevent massive edge wall geometry
+    if (!chunk) return y < WATER_LEVEL - 4 ? BLOCKS.STONE : BLOCKS.AIR;
     return chunk.data[blockIndex(x - cx * CHUNK_SIZE, y, z - cz * CHUNK_SIZE)];
   };
 
@@ -2542,7 +3065,7 @@ export class WebCraftEngine {
     });
     chunk.mesh = buildChunkMesh(
       chunk,
-      this.getGlobalBlock,
+      this.getMesherBlock,
       {
         opaque: this.opaqueMat,
         cutout: this.cutoutMat,
@@ -2553,7 +3076,30 @@ export class WebCraftEngine {
       this.getBlockFacing
     );
     this.scene.add(chunk.mesh);
+    this.targetHighlightDirty = true;
+    this.forceShadowRefresh = true;
     this.refreshInteractables();
+    this.updateChunkLayerVisibility(true);
+  }
+
+  private updateChunkLayerVisibility(force = false) {
+    const pcx = Math.floor(this.camera.position.x / CHUNK_SIZE);
+    const pcz = Math.floor(this.camera.position.z / CHUNK_SIZE);
+    const showAllDeep = this.dimension === 'nether' || this.camera.position.y < WATER_LEVEL - 8;
+    if (!force && pcx === this.lastVisChunkX && pcz === this.lastVisChunkZ && showAllDeep === this.lastVisUnderground) {
+      return;
+    }
+    this.lastVisChunkX = pcx;
+    this.lastVisChunkZ = pcz;
+    this.lastVisUnderground = showAllDeep;
+    for (const c of this.chunks.values()) {
+      const showNear = showAllDeep || (Math.abs(c.cx - pcx) <= 1 && Math.abs(c.cz - pcz) <= 1);
+      for (const child of c.mesh.children) {
+        if (child.userData.isDeepCave) {
+          child.visible = showNear;
+        }
+      }
+    }
   }
 
   private refreshInteractables() {
@@ -2648,11 +3194,12 @@ export class WebCraftEngine {
 
     if (immediate) {
       for (const { cx, cz } of missingCoords) {
-        if (Math.abs(cx - pcx) <= 1 && Math.abs(cz - pcz) <= 1) {
+        // Only build the single chunk player stands on immediately for solid ground; stream neighbors smoothly!
+        if (cx === pcx && cz === pcz) {
           const entry = this.ensureChunkGenerated(cx, cz);
           entry.mesh = buildChunkMesh(
             entry,
-            this.getGlobalBlock,
+            this.getMesherBlock,
             {
               opaque: this.opaqueMat,
               cutout: this.cutoutMat,
@@ -2669,6 +3216,7 @@ export class WebCraftEngine {
         }
       }
       this.refreshInteractables();
+      this.updateChunkLayerVisibility(true);
     } else {
       for (const { cx, cz } of missingCoords) {
         if (!pendingGenKeys.has(`${cx},${cz}`)) {
@@ -2702,7 +3250,8 @@ export class WebCraftEngine {
       this.chunkGenQueue = prioritizeChunkCoords(this.chunkGenQueue, pcx, pcz, _vec3A.x, _vec3A.z);
     }
 
-    const genBudget = this.isSoftwareGl ? 1 : 2;
+    const isFast = this.isSoftwareGl || this.graphicsQuality === 'balanced';
+    const genBudget = isFast ? 1 : 2;
     for (let i = 0; i < genBudget && this.chunkGenQueue.length > 0; i++) {
       const next = this.chunkGenQueue.shift()!;
       if (!this.chunks.has(`${next.cx},${next.cz}`)) {
@@ -2711,7 +3260,7 @@ export class WebCraftEngine {
       }
     }
 
-    let budget = this.isSoftwareGl ? 1 : 2;
+    let budget = isFast ? 1 : 2;
     let built = false;
 
     while (budget > 0 && this.dirtyChunks.size > 0) {
@@ -2727,7 +3276,7 @@ export class WebCraftEngine {
       });
       chunk.mesh = buildChunkMesh(
         chunk,
-        this.getGlobalBlock,
+        this.getMesherBlock,
         {
           opaque: this.opaqueMat,
           cutout: this.cutoutMat,
@@ -2748,7 +3297,7 @@ export class WebCraftEngine {
       if (entry && entry.mesh.children.length === 0) {
         entry.mesh = buildChunkMesh(
           entry,
-          this.getGlobalBlock,
+          this.getMesherBlock,
           {
             opaque: this.opaqueMat,
             cutout: this.cutoutMat,
@@ -2762,7 +3311,12 @@ export class WebCraftEngine {
         built = true;
       }
     }
-    if (built) this.refreshInteractables();
+    if (built) {
+      this.targetHighlightDirty = true;
+      this.forceShadowRefresh = true;
+      this.refreshInteractables();
+      this.updateChunkLayerVisibility(true);
+    }
   }
 
   private spawnMob(
@@ -2805,7 +3359,9 @@ export class WebCraftEngine {
     group.add(shadowDisc);
     this.scene.add(group);
     const baseHp =
-      type === 'lava_overlord'
+      type === 'sculk_warden'
+        ? WARDEN_MAX_HP
+        : type === 'lava_overlord'
         ? 120
         : type === 'elder_guardian'
           ? 90
@@ -2896,6 +3452,7 @@ export class WebCraftEngine {
       p.b = b;
       p.gravity = gravity;
     }
+    this.particleColorsDirty = true;
   }
 
   private spawnDrop(x: number, y: number, z: number, id: ItemId) {
@@ -3140,15 +3697,19 @@ export class WebCraftEngine {
     }
   }
 
-  private damagePlayer(amount: number, blockable = true) {
+  private damagePlayer(amount: number, blockable = true, bypassArmor = false) {
     if (this.gameState !== 'playing' || this.gameMode === 'creative') return;
-    const { finalDamage: baseDmg, blocked } = computeDamageAfterArmorAndShield(
-      amount,
-      this.invState.equipment,
-      this.isBlocking,
-      blockable
-    );
-    const protBonus = getEnchantedArmorBonus(this.invState.enchants, Object.values(this.invState.equipment));
+    const { finalDamage: baseDmg, blocked } = bypassArmor
+      ? { finalDamage: amount, blocked: false }
+      : computeDamageAfterArmorAndShield(
+          amount,
+          this.invState.equipment,
+          this.isBlocking,
+          blockable
+        );
+    const protBonus = bypassArmor
+      ? 0
+      : getEnchantedArmorBonus(this.invState.enchants, Object.values(this.invState.equipment));
     const finalDamage =
       baseDmg > 0 && !blocked && protBonus > 0
         ? Math.max(1, Math.round(baseDmg * Math.max(0.4, 1 - protBonus * 0.035)))
@@ -3158,7 +3719,7 @@ export class WebCraftEngine {
       soundEngine.playShieldBlock();
       this.shakeTrauma = Math.min(0.32, this.shakeTrauma + 0.16);
       this.spawnParticles(this.camera.position.x, this.camera.position.y - 0.1, this.camera.position.z - 0.6, 5, 0.9, 0.85, 0.4, 3.0, 6, 0.06, 0.25);
-    } else if (finalDamage > 0) {
+    } else if (!bypassArmor && finalDamage > 0) {
       const wornSlots = (['helmet', 'chestplate', 'leggings', 'boots'] as ArmorSlotKey[]).filter(
         (s) => Boolean(this.invState.equipment[s])
       );
@@ -3170,7 +3731,7 @@ export class WebCraftEngine {
       this.emitHUD();
       return;
     }
-    this.hp = Math.max(0, this.hp - finalDamage);
+    this.hp = Math.max(0, Math.round((this.hp - finalDamage) * 2) / 2);
     this.shakeTrauma = Math.min(1, this.shakeTrauma + (blocked ? 0.18 : 0.55));
     soundEngine.playPlayerHurt();
     this.callbacks.onDamageFlash();
@@ -3187,10 +3748,10 @@ export class WebCraftEngine {
     }
   }
 
-  private handleWorldInteraction(button: number) {
+  private handleWorldInteraction(button: number, clientX?: number, clientY?: number) {
     if (button === 0) this.swingTimer = 0.24;
     const raycaster = new THREE.Raycaster();
-    this.camera.getWorldDirection(_rayDir);
+    this.getScreenRayDir(clientX, clientY, _rayDir);
     const eyePos = _vec3B.set(this.camera.position.x, this.getRenderEyeY(), this.camera.position.z);
     raycaster.set(eyePos, _rayDir);
     raycaster.far = 6;
@@ -3223,6 +3784,10 @@ export class WebCraftEngine {
         hitMob.hp -= dmg;
         hitMob.hurtFlash = 0.16;
         hitMob.velY = isBossMobType(hitMob.type) ? 2.1 : 4.2;
+        if (this.gameMode !== 'creative') {
+          this.food = Math.max(0, this.food - EXHAUSTION_COSTS.attack);
+        }
+        this.emitSculkVibration(0.8, hitMob.group.position.x, hitMob.group.position.y, hitMob.group.position.z);
         this.hitstopTimer = 0.038;
         this.slashTimer = 0.18;
         soundEngine.playSwordSwish(getWeaponSwishTier(activeId));
@@ -3250,10 +3815,11 @@ export class WebCraftEngine {
           this.setState('trading');
           this.emitHUD();
         } else if (!hitMob.tamed && isTamingItem(hitMob.type, activeId)) {
-          const consumed = consumeItemFromInventory(this.invState, activeId!, 1);
+          const consumed = this.gameMode === 'creative' ? this.invState : consumeItemFromInventory(this.invState, activeId!, 1);
           if (consumed) {
             this.invState = consumed;
             hitMob.tamed = true;
+            hitMob.isSitting = false;
             hitMob.maxHp = 20;
             hitMob.hp = 20;
             if (hitMob.collarMesh) hitMob.collarMesh.visible = true;
@@ -3263,11 +3829,34 @@ export class WebCraftEngine {
             this.updateHandVisual();
             this.emitHUD();
           }
+        } else if (hitMob.tamed && hitMob.hp < hitMob.maxHp && isPetHealItem(hitMob.type, activeId)) {
+          const consumed = this.gameMode === 'creative' ? this.invState : consumeItemFromInventory(this.invState, activeId!, 1);
+          if (consumed) {
+            this.invState = consumed;
+            hitMob.hp = Math.min(hitMob.maxHp, hitMob.hp + 5);
+            soundEngine.playTame();
+            this.spawnParticles(hitMob.group.position.x, hitMob.group.position.y + 0.9, hitMob.group.position.z, 8, 0.29, 0.87, 0.5, 1.8, -2.2, 0.12, 0.8);
+            this.addDamagePopup(hitMob.group.position.x, hitMob.group.position.y + 1.3, hitMob.group.position.z, 'Hồi +5 máu', '#4ade80', false);
+            this.updateHandVisual();
+            this.emitHUD();
+          }
+        } else if (hitMob.isBaby && activeId && getBreedingFood(hitMob.type).includes(activeId)) {
+          const consumed = this.gameMode === 'creative' ? this.invState : consumeItemFromInventory(this.invState, activeId, 1);
+          if (consumed) {
+            this.invState = consumed;
+            hitMob.isBaby = false;
+            hitMob.group.scale.setScalar(1);
+            soundEngine.playTame();
+            this.spawnParticles(hitMob.group.position.x, hitMob.group.position.y + 0.8, hitMob.group.position.z, 9, 0.4, 0.94, 0.55, 2.0, -2.0, 0.11, 0.8);
+            this.addDamagePopup(hitMob.group.position.x, hitMob.group.position.y + 1.25, hitMob.group.position.z, 'Trưởng thành!', '#86efac', true);
+            this.updateHandVisual();
+            this.emitHUD();
+          }
         } else if (
           canBreedMobWithItem(hitMob.type, activeId, Boolean(hitMob.tamed), Boolean(hitMob.isBaby)) &&
           (hitMob.breedCooldown ?? 0) <= 0
         ) {
-          const consumed = consumeItemFromInventory(this.invState, activeId!, 1);
+          const consumed = this.gameMode === 'creative' ? this.invState : consumeItemFromInventory(this.invState, activeId!, 1);
           if (consumed) {
             this.invState = consumed;
             if (hitMob.tamed && hitMob.hp < hitMob.maxHp) {
@@ -3300,6 +3889,19 @@ export class WebCraftEngine {
             this.updateHandVisual();
             this.emitHUD();
           }
+        } else if (hitMob.tamed && (hitMob.type === 'wolf' || hitMob.type === 'fox')) {
+          hitMob.isSitting = !hitMob.isSitting;
+          if (hitMob.isSitting) hitMob.dir.set(0, 0, 0);
+          soundEngine.playTame();
+          this.addDamagePopup(
+            hitMob.group.position.x,
+            hitMob.group.position.y + 1.2,
+            hitMob.group.position.z,
+            hitMob.isSitting ? 'Ngồi nghỉ' : 'Đi theo!',
+            '#93c5fd',
+            false
+          );
+          this.emitHUD();
         }
       }
       return;
@@ -3353,6 +3955,13 @@ export class WebCraftEngine {
       if (bId === BLOCKS.AIR || bId === BLOCKS.BEDROCK || isWaterBlock(bId)) return;
 
       const activeTool = this.invState.toolbarSlots[this.invState.activeSlot];
+      if (bId === DEEP_DARK_BLOCK_IDS.BELL) {
+        soundEngine.playBellChime(1.0);
+        this.spawnParticles(bx + 0.5, by + 0.5, bz + 0.5, 10, 0.98, 0.86, 0.24, 3.2, -1.5, 0.09, 0.65);
+        this.emitSculkVibration(2.5, bx + 0.5, by + 0.5, bz + 0.5);
+        this.shakeTrauma = Math.min(0.16, this.shakeTrauma + 0.06);
+        return;
+      }
       if (bId === BLOCKS.TNT) {
         this.setGlobalBlock(bx, by, bz, BLOCKS.AIR);
         if (activeTool === 'pickaxe' || activeTool === 'iron_pickaxe' || activeTool === 'diamond_pickaxe') {
@@ -3406,6 +4015,13 @@ export class WebCraftEngine {
       }
       if (targetB === BLOCKS.CHEST) {
         this.openChest(`${targetX},${targetY},${targetZ}`);
+        return;
+      }
+      if (targetB === DEEP_DARK_BLOCK_IDS.BELL) {
+        soundEngine.playBellChime(1.0);
+        this.spawnParticles(targetX + 0.5, targetY + 0.5, targetZ + 0.5, 12, 0.98, 0.86, 0.24, 3.4, -1.4, 0.09, 0.72);
+        this.emitSculkVibration(2.5, targetX + 0.5, targetY + 0.5, targetZ + 0.5);
+        this.shakeTrauma = Math.min(0.16, this.shakeTrauma + 0.06);
         return;
       }
       if (targetB === BLOCKS.WOOD_DOOR) {
@@ -3517,11 +4133,45 @@ export class WebCraftEngine {
 
       // Plant Wheat Seeds on Farmland!
       if (activeId === 'wheat_seeds' && isFarmlandBlock(targetB) && this.getGlobalBlock(targetX, targetY + 1, targetZ) === BLOCKS.AIR) {
-        const consumed = consumeItemFromInventory(this.invState, 'wheat_seeds', 1);
+        const consumed = this.gameMode === 'creative' ? this.invState : consumeItemFromInventory(this.invState, 'wheat_seeds', 1);
         if (consumed) {
           this.invState = consumed;
           this.setGlobalBlock(targetX, targetY + 1, targetZ, BLOCKS.WHEAT_0);
           soundEngine.playPlace('grass');
+          this.updateHandVisual();
+          this.emitHUD();
+        }
+        return;
+      }
+
+      // Bone Meal: accelerate wheat growth!
+      if (isBoneMealItem(activeId) && isWheatCropBlock(targetB)) {
+        const nextStage = applyBoneMealToCrop(targetB);
+        if (nextStage !== null) {
+          const consumed = this.gameMode === 'creative' ? this.invState : consumeItemFromInventory(this.invState, 'bone', 1);
+          if (consumed) {
+            this.invState = consumed;
+            this.setGlobalBlock(targetX, targetY, targetZ, nextStage);
+            soundEngine.playPlace('grass');
+            this.spawnParticles(targetX + 0.5, targetY + 0.45, targetZ + 0.5, 9, 0.35, 0.92, 0.45, 2.0, 2, 0.08, 0.55);
+            this.updateHandVisual();
+            this.emitHUD();
+          }
+        }
+        return;
+      }
+
+      // Right-click mature wheat: harvest directly & replant stage 0!
+      if (targetB === BLOCKS.WHEAT_3 && !this.isCrouching) {
+        const outcome = getCropReplantOutcome(targetB);
+        if (outcome) {
+          for (const d of outcome.drops) {
+            this.invState = addItemToInventory(this.invState, d.itemId, d.count);
+          }
+          this.setGlobalBlock(targetX, targetY, targetZ, outcome.replantedBlock);
+          this.spawnParticles(targetX + 0.5, targetY + 0.55, targetZ + 0.5, 8, 0.95, 0.82, 0.25, 2.2, 6, 0.08, 0.5);
+          this.awardXp(1);
+          soundEngine.playPickup();
           this.updateHandVisual();
           this.emitHUD();
         }
@@ -3660,8 +4310,7 @@ export class WebCraftEngine {
         const placeYaw = _euler.setFromQuaternion(this.camera.quaternion, 'YXZ').y;
         const facing = yawToBlockFacing(placeYaw);
         if (
-          placeBlockId === BLOCKS.WOOD_STAIRS ||
-          placeBlockId === BLOCKS.STONE_STAIRS ||
+          isWalkableStairBlock(placeBlockId) ||
           placeBlockId === BLOCKS.WOOD_CHAIR ||
           placeBlockId === BLOCKS.STONE_BENCH ||
           placeBlockId === BLOCKS.SIGN_POST ||
@@ -3889,19 +4538,37 @@ export class WebCraftEngine {
       }
     }
 
+    if (this.wardenSpawnCooldown > 0) this.wardenSpawnCooldown = Math.max(0, this.wardenSpawnCooldown - dt);
+    if (this.sculkNoiseLevel > 0) this.sculkNoiseLevel = Math.max(0, this.sculkNoiseLevel - dt * 0.22);
+
     const isSprinting =
       ctrlHeld &&
       (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) &&
       !inWater &&
       !this.isCrouching &&
       canSprintWithFood(this.food, this.gameMode === 'creative');
-    if (isSprinting && this.gameMode !== 'creative') {
-      this.food = Math.max(0, this.food - SPRINT_FOOD_DRAIN_PER_SEC * dt);
-    } else if (this.gameMode !== 'creative' && this.food >= 8 && this.hp < this.maxHp) {
-      this.foodHealTimer += dt;
-      if (this.foodHealTimer >= 4.2) {
+    const isMovingHoriz =
+      this.keysHeld.has('KeyW') ||
+      this.keysHeld.has('KeyS') ||
+      this.keysHeld.has('KeyA') ||
+      this.keysHeld.has('KeyD') ||
+      Math.abs(this.mobileMoveX) > 0.1 ||
+      Math.abs(this.mobileMoveY) > 0.1;
+    if (this.gameMode !== 'creative') {
+      if (isSprinting) {
+        this.food = Math.max(0, this.food - EXHAUSTION_COSTS.sprintPerSec * dt);
+        this.emitSculkVibration(0.6 * dt, this.camera.position.x, this.camera.position.y - 1.2, this.camera.position.z);
+      } else if (inWater && isMovingHoriz) {
+        this.food = Math.max(0, this.food - EXHAUSTION_COSTS.swimPerSec * dt);
+      }
+      if (this.food >= 8 && this.hp < this.maxHp) {
+        this.foodHealTimer += dt;
+        if (this.foodHealTimer >= 4.2) {
+          this.foodHealTimer = 0;
+          this.hp = Math.min(this.maxHp, this.hp + 1);
+        }
+      } else {
         this.foodHealTimer = 0;
-        this.hp = Math.min(this.maxHp, this.hp + 1);
       }
     } else {
       this.foodHealTimer = 0;
@@ -4028,7 +4695,13 @@ export class WebCraftEngine {
         }
         if (this.peakAirY !== null) {
           const fallDist = this.peakAirY - this.camera.position.y;
-          const fallDmg = computeFallDamage(fallDist, this.gameMode === 'creative', this.isFlying, inWater);
+          const fallDmg = computeFallDamage(
+            fallDist,
+            this.gameMode === 'creative',
+            this.isFlying,
+            inWater,
+            floorBlock === BLOCKS.HAY_BALE
+          );
           if (fallDmg > 0) {
             this.damagePlayer(fallDmg, false);
           }
@@ -4056,6 +4729,10 @@ export class WebCraftEngine {
       this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
     }
 
+    if (this.mobileJumpHeld && !this.isFlying && !inWater && (this.onGround || this.coyoteTimer > 0)) {
+      this.jumpBuffer = Math.max(this.jumpBuffer, 0.08);
+    }
+
     if (this.jumpBuffer > 0 && !this.isFlying) {
       this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
       if ((this.onGround || this.coyoteTimer > 0) && !inWater) {
@@ -4064,6 +4741,10 @@ export class WebCraftEngine {
         this.wasOnGround = false;
         this.coyoteTimer = 0;
         this.jumpBuffer = 0;
+        if (this.gameMode !== 'creative') {
+          this.food = Math.max(0, this.food - EXHAUSTION_COSTS.jump);
+        }
+        this.emitSculkVibration(0.9, this.camera.position.x, this.camera.position.y - this.playerHeight, this.camera.position.z);
         soundEngine.playJump(false);
       }
     }
@@ -4199,7 +4880,7 @@ export class WebCraftEngine {
           this.drownTimer += dt;
           if (this.drownTimer >= 1.45) {
             this.drownTimer = 0;
-            this.damagePlayer(1, false);
+            this.damagePlayer(0.5, false, true);
           }
         }
       }
@@ -4270,6 +4951,41 @@ export class WebCraftEngine {
     }
   }
 
+  private emitSculkVibration(amount: number, x: number, y: number, z: number) {
+    if (this.gameMode === 'creative') return;
+    const gx = Math.floor(x);
+    const gz = Math.floor(z);
+    const feetBlock = this.getGlobalBlock(gx, Math.floor(this.camera.position.y - this.playerHeight - 0.15), gz);
+    const onSculk =
+      this.currentBiome === 'deep_dark' ||
+      feetBlock === DEEP_DARK_BLOCK_IDS.SCULK_SOIL ||
+      feetBlock === DEEP_DARK_BLOCK_IDS.SCULK_STONE ||
+      this.getGlobalBlock(gx, Math.floor(y - 0.5), gz) === DEEP_DARK_BLOCK_IDS.SCULK_SOIL;
+    if (!onSculk) return;
+
+    this.spawnParticles(x, y + 0.25, z, 5, 0.16, 0.88, 0.96, 2.2, -1.0, 0.11, 0.55);
+    const hasActiveWarden = this.entities.some((e) => e.type === 'sculk_warden' && e.state !== 'ko');
+    const res = shouldWakeWarden(amount, this.sculkNoiseLevel, true, hasActiveWarden, this.wardenSpawnCooldown);
+    this.sculkNoiseLevel = res.nextNoise;
+    if (res.wake) {
+      soundEngine.playWardenRoar();
+      this.wardenSpawnCooldown = 28;
+      const sx = x + (Math.random() > 0.5 ? 5 : -5);
+      const sz = z + (Math.random() > 0.5 ? 5 : -5);
+      const groundY = getTerrainHeightAt(Math.floor(sx), Math.floor(sz)) + 1;
+      const prevLen = this.entities.length;
+      this.spawnMob(sx, groundY - 3.2, sz, 'sculk_warden', 'deep_dark');
+      if (this.entities.length > prevLen) {
+        const w = this.entities[this.entities.length - 1];
+        w.emergeTimer = WARDEN_EMERGE_DURATION;
+        w.rangedCooldown = WARDEN_SONIC_COOLDOWN;
+      }
+      this.shakeTrauma = Math.min(0.45, this.shakeTrauma + 0.34);
+      this.addDamagePopup(this.camera.position.x, this.camera.position.y + 0.6, this.camera.position.z, 'Vệ Binh Thức Tỉnh!', '#22d3ee', true);
+      this.emitHUD();
+    }
+  }
+
   private breakBlockAt(bx: number, by: number, bz: number, bId: BlockId) {
     // Drop stored chest items before deleting chest block
     if (bId === BLOCKS.CHEST) {
@@ -4292,6 +5008,10 @@ export class WebCraftEngine {
     this.setGlobalBlock(bx, by, bz, BLOCKS.AIR);
     this.blocksMined++;
     const activeTool = this.invState.toolbarSlots[this.invState.activeSlot];
+    if (this.gameMode !== 'creative') {
+      this.food = Math.max(0, this.food - EXHAUSTION_COSTS.breakBlock);
+    }
+    this.emitSculkVibration(1.0, bx + 0.5, by + 0.5, bz + 0.5);
     if (activeTool && this.gameMode !== 'creative') this.wearTool(activeTool, 1);
     this.resetMining();
     soundEngine.playBreak(classifyBlockSoundMaterial(bId));
@@ -4351,6 +5071,7 @@ export class WebCraftEngine {
     }
 
     this.mineProgress += dt / duration;
+    this.food = Math.max(0, this.food - EXHAUSTION_COSTS.minePerSec * dt);
     this.mineHitCooldown -= dt;
     if (this.mineHitCooldown <= 0) {
       this.mineHitCooldown = 0.22;
@@ -4376,11 +5097,37 @@ export class WebCraftEngine {
       this.targetBlockCoord = null;
       return;
     }
-    this.camera.getWorldDirection(_rayDir);
+    const px = this.camera.position.x;
+    const py = this.getRenderEyeY();
+    const pz = this.camera.position.z;
+    const qx = this.camera.quaternion.x;
+    const qy = this.camera.quaternion.y;
+    const qz = this.camera.quaternion.z;
+    const movedOrTurned =
+      Math.abs(px - this.lastAimPx) > 0.002 ||
+      Math.abs(py - this.lastAimPy) > 0.002 ||
+      Math.abs(pz - this.lastAimPz) > 0.002 ||
+      Math.abs(qx - this.lastAimQx) > 0.001 ||
+      Math.abs(qy - this.lastAimQy) > 0.001 ||
+      Math.abs(qz - this.lastAimQz) > 0.001 ||
+      this.touchAimNdc !== null;
+    if (!this.targetHighlightDirty && !movedOrTurned && this.targetHighlightTimer > 0) {
+      return;
+    }
+    this.targetHighlightDirty = false;
+    this.targetHighlightTimer = 0.08;
+    this.lastAimPx = px;
+    this.lastAimPy = py;
+    this.lastAimPz = pz;
+    this.lastAimQx = qx;
+    this.lastAimQy = qy;
+    this.lastAimQz = qz;
+
+    this.getScreenRayDir(undefined, undefined, _rayDir);
     const hit = raycastVoxel(
-      this.camera.position.x,
-      this.getRenderEyeY(),
-      this.camera.position.z,
+      px,
+      py,
+      pz,
       _rayDir.x,
       _rayDir.y,
       _rayDir.z,
@@ -4429,6 +5176,18 @@ export class WebCraftEngine {
         for (const mat of m.bodyMaterials) mat.emissive.setHex(m.hurtFlash > 0 ? 0xb91c1c : 0x000000);
       }
 
+      if ((m.emergeTimer ?? 0) > 0) {
+        m.emergeTimer = Math.max(0, (m.emergeTimer ?? 0) - dt);
+        const targetY = getTerrainHeightAt(Math.floor(m.group.position.x), Math.floor(m.group.position.z)) + 1;
+        const progress = 1 - m.emergeTimer / WARDEN_EMERGE_DURATION;
+        m.group.position.y = targetY - 3.2 * (1 - progress);
+        m.velY = 0;
+        if (Math.random() < dt * 16) {
+          this.spawnParticles(m.group.position.x, targetY + 0.2, m.group.position.z, 3, 0.12, 0.85, 0.94, 3.6, 8, 0.12, 0.65);
+        }
+        continue;
+      }
+
       m.velY -= 20 * dt;
       m.group.position.y += m.velY * dt;
       const bx = Math.floor(m.group.position.x);
@@ -4451,6 +5210,9 @@ export class WebCraftEngine {
       }
 
       const distToPlayer = this.camera.position.distanceTo(m.group.position);
+      if (distToPlayer > 44 && !isBossMobType(m.type) && !m.tamed) {
+        continue;
+      }
       let moveSpeed = 0;
 
       if (m.type === 'zombie' || m.type === 'husk') {
@@ -4501,40 +5263,94 @@ export class WebCraftEngine {
           }
         }
         m.timer -= dt;
-      } else if (m.type === 'wolf' && m.tamed) {
-        // Loyal tamed wolf protects owner: hunts nearby hostiles or trots beside player
-        let nearestHostile: MobEntity | null = null;
-        let minHostileDist = 14;
-        for (const other of this.entities) {
-          if (other.state === 'ko' || !isHostileMobType(other.type)) continue;
-          const d = other.group.position.distanceTo(m.group.position);
-          if (d < minHostileDist) {
-            minHostileDist = d;
-            nearestHostile = other;
+      } else if (m.type === 'sculk_warden') {
+        if (distToPlayer < 42 && this.gameState === 'playing') {
+          m.dir.subVectors(this.camera.position, m.group.position).setY(0).normalize();
+          moveSpeed = 2.95;
+          m.rangedCooldown = (m.rangedCooldown ?? WARDEN_SONIC_COOLDOWN) - dt;
+          if (m.rangedCooldown <= 0 && distToPlayer > 3.2 && distToPlayer < 24) {
+            // Wall-piercing Sonic Boom attack straight through solid blocks!
+            soundEngine.playSonicBoom();
+            const start = _vec3A.set(m.group.position.x, m.group.position.y + 1.8, m.group.position.z);
+            const end = this.camera.position;
+            const steps = Math.max(8, Math.min(24, Math.floor(distToPlayer * 1.6)));
+            for (let s = 1; s <= steps; s++) {
+              const t = s / steps;
+              this.spawnParticles(
+                THREE.MathUtils.lerp(start.x, end.x, t),
+                THREE.MathUtils.lerp(start.y, end.y, t),
+                THREE.MathUtils.lerp(start.z, end.z, t),
+                2,
+                0.15,
+                0.92,
+                1.0,
+                1.6,
+                0,
+                0.18,
+                0.55
+              );
+            }
+            this.shakeTrauma = Math.min(0.42, this.shakeTrauma + 0.28);
+            this.damagePlayer(WARDEN_SONIC_DAMAGE, true);
+            m.rangedCooldown = WARDEN_SONIC_COOLDOWN;
+          }
+          if (distToPlayer < 2.8 && m.timer <= 0) {
+            this.damagePlayer(WARDEN_MELEE_DAMAGE, true);
+            this.shakeTrauma = Math.min(0.35, this.shakeTrauma + 0.2);
+            m.timer = 1.35;
           }
         }
         m.timer -= dt;
-        if (nearestHostile) {
-          m.dir.subVectors(nearestHostile.group.position, m.group.position).setY(0).normalize();
-          moveSpeed = 4.5;
-          if (minHostileDist < 1.65 && m.timer <= 0) {
-            nearestHostile.hp -= 4;
-            nearestHostile.hurtFlash = 0.14;
-            nearestHostile.velY = 3.2;
-            m.timer = 0.85;
-            soundEngine.playHit();
-            this.addDamagePopup(nearestHostile.group.position.x, nearestHostile.group.position.y + 1.4, nearestHostile.group.position.z, '-4', '#fb923c', false);
-            if (nearestHostile.hp <= 0) {
-              nearestHostile.state = 'ko';
-              nearestHostile.koTimer = 0.35;
-              this.mobsDefeated++;
+      } else if ((m.type === 'wolf' || m.type === 'fox') && m.tamed) {
+        if (m.isSitting) {
+          moveSpeed = 0;
+          m.dir.set(0, 0, 0);
+        } else if (m.type === 'wolf') {
+          // Loyal tamed wolf protects owner: hunts nearby hostiles or trots beside player
+          let nearestHostile: MobEntity | null = null;
+          let minHostileDist = 14;
+          for (const other of this.entities) {
+            if (other.state === 'ko' || !isHostileMobType(other.type)) continue;
+            const d = other.group.position.distanceTo(m.group.position);
+            if (d < minHostileDist) {
+              minHostileDist = d;
+              nearestHostile = other;
             }
           }
-        } else if (distToPlayer > 26 && this.onGround) {
-          m.group.position.set(this.camera.position.x + 1.6, this.camera.position.y - this.playerHeight + 0.5, this.camera.position.z + 1.6);
-        } else if (distToPlayer > 5.2) {
-          m.dir.subVectors(this.camera.position, m.group.position).setY(0).normalize();
-          moveSpeed = 3.9;
+          m.timer -= dt;
+          if (nearestHostile) {
+            m.dir.subVectors(nearestHostile.group.position, m.group.position).setY(0).normalize();
+            moveSpeed = 4.5;
+            if (minHostileDist < 1.65 && m.timer <= 0) {
+              nearestHostile.hp -= 4;
+              nearestHostile.hurtFlash = 0.14;
+              nearestHostile.velY = 3.2;
+              m.timer = 0.85;
+              soundEngine.playHit();
+              this.addDamagePopup(nearestHostile.group.position.x, nearestHostile.group.position.y + 1.4, nearestHostile.group.position.z, '-4', '#fb923c', false);
+              if (nearestHostile.hp <= 0) {
+                nearestHostile.state = 'ko';
+                nearestHostile.koTimer = 0.35;
+                this.mobsDefeated++;
+              }
+            }
+          } else if (distToPlayer > 26 && this.onGround) {
+            m.group.position.set(this.camera.position.x + 1.6, this.camera.position.y - this.playerHeight + 0.5, this.camera.position.z + 1.6);
+          } else if (distToPlayer > 5.2) {
+            m.dir.subVectors(this.camera.position, m.group.position).setY(0).normalize();
+            moveSpeed = 3.9;
+          }
+        } else {
+          // Loyal tamed fox trots beside owner with playful hops
+          if (distToPlayer > 26 && this.onGround) {
+            m.group.position.set(this.camera.position.x - 1.5, this.camera.position.y - this.playerHeight + 0.5, this.camera.position.z + 1.5);
+          } else if (distToPlayer > 4.2) {
+            m.dir.subVectors(this.camera.position, m.group.position).setY(0).normalize();
+            moveSpeed = 4.1;
+            if (m.velY === 0 && Math.random() < dt * 1.3) {
+              m.velY = 3.1;
+            }
+          }
         }
       } else if (m.type === 'creeper') {
         if (m.state === 'swell') {
@@ -4645,6 +5461,10 @@ export class WebCraftEngine {
         m.walkPhase += moveSpeed * dt * 4.5;
         for (let li = 0; li < m.limbs.length; li++) {
           m.limbs[li].rotation.x = Math.sin(m.walkPhase + (li % 2 === 0 ? 0 : Math.PI)) * 0.55;
+        }
+      } else if (m.isSitting) {
+        for (let li = 0; li < m.limbs.length; li++) {
+          m.limbs[li].rotation.x = li < 2 ? -0.35 : 0.72;
         }
       } else if (m.type === 'villager') {
         for (let li = 0; li < m.limbs.length; li++) m.limbs[li].rotation.x = 0;
@@ -4868,7 +5688,6 @@ export class WebCraftEngine {
     }
 
     let anyUpdated = false;
-    let anyColored = false;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
@@ -4890,11 +5709,15 @@ export class WebCraftEngine {
       _vec3A.set(p.x, p.y, p.z);
       _mat4.compose(_vec3A, _quat, _scale);
       this.particleMesh.setMatrixAt(i, _mat4);
-      this.particleMesh.setColorAt(i, _color.setRGB(p.r, p.g, p.b));
-      anyColored = true;
+      if (this.particleColorsDirty) {
+        this.particleMesh.setColorAt(i, _color.setRGB(p.r, p.g, p.b));
+      }
     }
     if (anyUpdated) this.particleMesh.instanceMatrix.needsUpdate = true;
-    if (anyColored && this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+    if (this.particleColorsDirty && this.particleMesh.instanceColor) {
+      this.particleMesh.instanceColor.needsUpdate = true;
+      this.particleColorsDirty = false;
+    }
   }
 
   private updateAtmosphere(dt: number) {
@@ -4903,14 +5726,20 @@ export class WebCraftEngine {
     const sunSin = Math.sin(this.timeOfDay);
     const sunCos = Math.cos(this.timeOfDay);
     const sunDir = _vec3A.set(sunCos * 0.68, sunSin, 0.42).normalize();
+    this.uSunDir.value.copy(sunDir);
 
-    const skyUniforms = this.sky.material.uniforms;
-    skyUniforms['sunPosition'].value.copy(sunDir);
-
-    this.sunLight.position.copy(this.camera.position).addScaledVector(sunDir, 90);
-    this.sunLight.target.position.copy(this.camera.position);
+    // Snap shadow camera target to world grid to stop shadow shimmering while moving
+    const snap = this.graphicsQuality === 'ultra' ? 0.5 : 1.0;
+    const tx = Math.round(this.camera.position.x / snap) * snap;
+    const ty = Math.round(this.camera.position.y / snap) * snap;
+    const tz = Math.round(this.camera.position.z / snap) * snap;
+    this.sunLight.target.position.set(tx, ty, tz);
+    this.sunLight.position.set(tx + sunDir.x * 92, ty + sunDir.y * 92, tz + sunDir.z * 92);
     this.sunLight.target.updateMatrixWorld();
 
+    if (this.skyDomeMesh) {
+      this.skyDomeMesh.position.copy(this.camera.position);
+    }
     this.sunDiscMesh.position.copy(this.camera.position).addScaledVector(sunDir, 175);
     this.sunDiscMesh.lookAt(this.camera.position);
     this.sunGlowMesh.position.copy(this.sunDiscMesh.position);
@@ -4985,13 +5814,87 @@ export class WebCraftEngine {
           if (drop.x > 13) drop.x -= 26;
           _vec3B.set(px + drop.x, py + drop.y, pz + drop.z);
           _quat.identity();
-          if (isSand) _scale.set(2.2, 0.22, 2.2);
-          else if (isSnowBiome) _scale.set(2.0, 0.14, 2.0);
-          else _scale.set(1, this.weather === 'storm' ? 1.45 : 1.0, 1);
+          if (_vec3B.y <= WATER_LEVEL + 0.08) {
+            // Never let rain drops penetrate underwater
+            _scale.set(0, 0, 0);
+          } else if (isSand) {
+            _scale.set(2.2, 0.22, 2.2);
+          } else if (isSnowBiome) {
+            _scale.set(2.0, 0.14, 2.0);
+          } else {
+            _scale.set(1, this.weather === 'storm' ? 1.45 : 1.0, 1);
+          }
           _mat4.compose(_vec3B, _quat, _scale);
           this.rainMesh.setMatrixAt(i, _mat4);
         }
         this.rainMesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // Twinkling star sparkles around nearby Amethyst Clusters, Budding Amethyst & Diamond Ore (ultra mode only for zero lag on low-end PCs)
+    if (this.crystalSparklePoints && this.gameState !== 'title') {
+      if (this.graphicsQuality !== 'ultra') {
+        this.crystalSparklePoints.visible = false;
+      } else {
+        this.crystalScanTimer -= dt;
+        if (this.crystalScanTimer <= 0) {
+          this.crystalScanTimer = 0.9;
+          this.crystalSparkleAnchors.length = 0;
+          const bx0 = Math.floor(this.camera.position.x);
+          const by0 = Math.floor(this.camera.position.y);
+          const bz0 = Math.floor(this.camera.position.z);
+          const rad = 5;
+          for (let dx = -rad; dx <= rad && this.crystalSparkleAnchors.length < 32; dx += 2) {
+            for (let dy = -4; dy <= 4 && this.crystalSparkleAnchors.length < 32; dy += 2) {
+              for (let dz = -rad; dz <= rad && this.crystalSparkleAnchors.length < 32; dz += 2) {
+                const bid = this.getGlobalBlock(bx0 + dx, by0 + dy, bz0 + dz);
+              if (
+                bid === BLOCKS.AMETHYST_CLUSTER ||
+                bid === 302 ||
+                bid === BLOCKS.DIAMOND_ORE ||
+                bid === BLOCKS.DEEPSLATE_DIAMOND_ORE
+              ) {
+                const isDiamond = bid === BLOCKS.DIAMOND_ORE || bid === BLOCKS.DEEPSLATE_DIAMOND_ORE;
+                this.crystalSparkleAnchors.push({
+                  x: bx0 + dx + 0.5,
+                  y: by0 + dy + 0.5,
+                  z: bz0 + dz + 0.5,
+                  isDiamond,
+                  phase: ((bx0 + dx) * 1.7 + (by0 + dy) * 2.3 + (bz0 + dz) * 3.1) % 6.28,
+                });
+              }
+            }
+          }
+        }
+      }
+      const nStars = this.crystalSparkleAnchors.length;
+      const geo = this.crystalSparklePoints.geometry;
+      if (nStars > 0) {
+        const tNow = this.uTime.value;
+        for (let i = 0; i < nStars; i++) {
+          const a = this.crystalSparkleAnchors[i];
+          const tw = 0.5 + 0.5 * Math.sin(tNow * 4.2 + a.phase);
+          const flash = tw * tw;
+          this.crystalSparklePos[i * 3] = a.x + Math.sin(tNow * 1.3 + a.phase) * 0.28;
+          this.crystalSparklePos[i * 3 + 1] = a.y + Math.cos(tNow * 1.1 + a.phase * 1.5) * 0.26;
+          this.crystalSparklePos[i * 3 + 2] = a.z + Math.cos(tNow * 1.5 - a.phase) * 0.28;
+          if (a.isDiamond) {
+            this.crystalSparkleCol[i * 3] = 0.45 * flash;
+            this.crystalSparkleCol[i * 3 + 1] = 0.95 * flash;
+            this.crystalSparkleCol[i * 3 + 2] = 1.0 * flash;
+          } else {
+            this.crystalSparkleCol[i * 3] = 0.94 * flash;
+            this.crystalSparkleCol[i * 3 + 1] = 0.62 * flash;
+            this.crystalSparkleCol[i * 3 + 2] = 1.0 * flash;
+          }
+        }
+        (geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        (geo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+        geo.setDrawRange(0, nStars);
+        this.crystalSparklePoints.visible = true;
+      } else {
+          this.crystalSparklePoints.visible = false;
+        }
       }
     }
 
@@ -5026,15 +5929,48 @@ export class WebCraftEngine {
     fog.density = THREE.MathUtils.lerp(fog.density, target.density, blend);
     bg.lerp(_skyTargetCol, blend);
 
+    // Sync procedural 3-stop atmospheric sky dome shader uniforms cleanly with lighting & caves
+    this.uDayFactor.value = dayFactor;
+    this.uCaveMix.value = this.caveBlend;
+    if (this.inWaterUnder || this.inLava || this.dimension === 'nether' || this.caveBlend > 0.72) {
+      _skyZenithTarget.copy(fog.color);
+      _skyHorizonTarget.copy(fog.color);
+    } else {
+      _skyZenithTarget.copy(_skyTargetCol).lerp(_hemiSkyCol, 0.2).multiplyScalar(dayFactor > 0.2 ? 0.62 : 0.78);
+      _skyHorizonTarget.copy(fog.color);
+    }
+    this.uSkyZenith.value.lerp(_skyZenithTarget, blend);
+    this.uSkyHorizon.value.lerp(_skyHorizonTarget, blend);
+    this.uSunGlowCol.value.lerp(_sunTargetCol, blend);
+
     this.hemiLight.color.lerp(_hemiSkyCol, blend);
     this.hemiLight.groundColor.lerp(_hemiGroundCol, blend);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(this.hemiLight.intensity, target.hemiIntensity, blend);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(this.hemiLight.intensity, target.hemiIntensity * 1.12, blend);
+    if (this.ambientLight) {
+      const ambTarget =
+        this.dimension === 'nether'
+          ? 0.42
+          : (0.12 + dayFactor * 0.24 * (1 - this.caveBlend * 0.65)) *
+            (this.graphicsQuality === 'balanced' ? 1.06 : 1.0);
+      this.ambientLight.intensity = THREE.MathUtils.lerp(this.ambientLight.intensity, ambTarget, blend);
+      this.ambientLight.color.lerp(_hemiSkyCol, blend * 0.5);
+    }
     this.sunLight.color.lerp(_sunTargetCol, blend);
-    this.sunLight.intensity = THREE.MathUtils.lerp(this.sunLight.intensity, target.sunIntensity, blend);
+    this.sunLight.intensity = THREE.MathUtils.lerp(this.sunLight.intensity, target.sunIntensity * 1.42, blend);
 
-    // No directional or contact shadows at night!
-    const isDaySun = this.dimension === 'overworld' && sunSin > 0.02;
-    this.sunLight.castShadow = !this.isSoftwareGl && this.graphicsQuality === 'ultra' && isDaySun;
+    // Real-world directional shadows opposite sun; throttled ~10Hz + instant refresh on chunk edit or snap move!
+    const isDaySun = this.dimension === 'overworld' && sunSin > 0.02 && this.caveBlend < 0.85;
+    this.sunLight.castShadow = !this.isSoftwareGl && isDaySun;
+    if (this.sunLight.castShadow) {
+      this.shadowUpdateAccum += dt;
+      if (this.forceShadowRefresh || tx !== this.lastShadowTx || tz !== this.lastShadowTz || this.shadowUpdateAccum >= 0.1) {
+        this.renderer.shadowMap.needsUpdate = true;
+        this.shadowUpdateAccum = 0;
+        this.forceShadowRefresh = false;
+        this.lastShadowTx = tx;
+        this.lastShadowTz = tz;
+      }
+    }
     const contactFade =
       this.dimension === 'overworld'
         ? THREE.MathUtils.clamp((sunSin + 0.01) / 0.28, 0, 1) * (1 - this.caveBlend * 0.7)
@@ -5088,14 +6024,18 @@ export class WebCraftEngine {
     }
 
     if (this.cloudMat) {
-      const duskWarmth = Math.max(0, 1 - Math.abs(sunSin) * 4.2) * (1 - this.caveBlend);
+      const duskWarmth = Math.max(0, 1 - Math.abs(sunSin) * 3.8) * (1 - this.caveBlend);
       _color.setRGB(
-        THREE.MathUtils.lerp(0.32, 1.0, dayFactor) + duskWarmth * 0.14,
-        THREE.MathUtils.lerp(0.38, 1.0, dayFactor) - duskWarmth * 0.08,
-        THREE.MathUtils.lerp(0.54, 1.0, dayFactor) - duskWarmth * 0.18
+        THREE.MathUtils.lerp(0.28, 1.0, dayFactor) + duskWarmth * 0.16,
+        THREE.MathUtils.lerp(0.34, 0.99, dayFactor) - duskWarmth * 0.06,
+        THREE.MathUtils.lerp(0.5, 0.96, dayFactor) - duskWarmth * 0.2
       );
       this.cloudMat.color.lerp(_color, blend);
-      this.cloudMat.emissiveIntensity = THREE.MathUtils.lerp(0.08, 0.22, dayFactor);
+      this.cloudMat.opacity = THREE.MathUtils.lerp(0.52, 0.92, dayFactor);
+      if (this.cloudMatB) {
+        this.cloudMatB.color.copy(this.cloudMat.color);
+        this.cloudMatB.opacity = this.cloudMat.opacity;
+      }
     }
 
     // Dappled sunlight shafts filtering through nearby leaves during sunny forest/grove hours
@@ -5180,18 +6120,46 @@ export class WebCraftEngine {
       }
     }
 
-    // Update pooled dynamic torch lights to the 4 nearest placed torches/lanterns
-    if (this.torchLights.length > 0) {
-      const sorted = this.torchPositions
-        .map((t) => ({ t, d: Math.hypot(t.x - this.camera.position.x, t.y - this.camera.position.y, t.z - this.camera.position.z) }))
-        .filter((e) => e.d < 24)
-        .sort((a, b) => a.d - b.d);
+    // Update pooled dynamic torch lights to the 4 nearest placed torches/lanterns (throttled, zero per-frame allocations)
+    if (this.torchLights.length > 0 && this.torchPositions.length > 0) {
+      this.torchUpdateTimer -= dt;
+      if (this.torchUpdateTimer <= 0) {
+        this.torchUpdateTimer = 0.22;
+        const cx = this.camera.position.x;
+        const cy = this.camera.position.y;
+        const cz = this.camera.position.z;
+        const top = this.cachedTopTorches;
+        top.length = 0;
+        const topDist: number[] = [];
+        for (let i = 0; i < this.torchPositions.length; i++) {
+          const t = this.torchPositions[i];
+          const dx = t.x - cx;
+          const dy = t.y - cy;
+          const dz = t.z - cz;
+          const dSq = dx * dx + dy * dy + dz * dz;
+          if (dSq > 576) continue;
+          let pos = top.length;
+          if (pos < this.torchLights.length) {
+            top.push(t);
+            topDist.push(dSq);
+          } else if (dSq < topDist[pos - 1]) {
+            top[pos - 1] = t;
+            topDist[pos - 1] = dSq;
+          } else {
+            continue;
+          }
+          for (let j = top.length - 1; j > 0 && topDist[j] < topDist[j - 1]; j--) {
+            const td = topDist[j]; topDist[j] = topDist[j - 1]; topDist[j - 1] = td;
+            const tt = top[j]; top[j] = top[j - 1]; top[j - 1] = tt;
+          }
+        }
+      }
       const flicker = Math.sin(this.uTime.value * 9.5) * 0.25 + Math.cos(this.uTime.value * 14.3) * 0.15;
       const boost = THREE.MathUtils.lerp(1 - dayFactor * 0.35, 1.55, this.caveBlend);
       for (let i = 0; i < this.torchLights.length; i++) {
         const pl = this.torchLights[i];
-        if (i < sorted.length) {
-          const { t } = sorted[i];
+        if (i < this.cachedTopTorches.length) {
+          const t = this.cachedTopTorches[i];
           const bid = this.getGlobalBlock(t.x, t.y, t.z);
           const lamp = LAMP_BY_ID.get(bid);
           if (lamp) {
@@ -5219,19 +6187,25 @@ export class WebCraftEngine {
     }
 
     for (const c of this.cloudGroup.children) {
-      c.position.x += dt * 1.4;
-      if (c.position.x > this.camera.position.x + 115) c.position.x = this.camera.position.x - 115;
+      const data = c.userData as { angle: number; dist: number; heightOff: number; speed: number };
+      data.angle += dt * data.speed;
+      c.position.set(
+        this.camera.position.x + Math.cos(data.angle) * data.dist,
+        Math.max(176, this.camera.position.y + data.heightOff),
+        this.camera.position.z + Math.sin(data.angle) * data.dist
+      );
+      c.lookAt(this.camera.position);
     }
   }
 
   private updateCrops(dt: number) {
     this.cropTickAccum += dt;
-    if (this.cropTickAccum < 1.5 || this.dimension !== 'overworld') return;
+    if (this.cropTickAccum < 1.2 || this.dimension !== 'overworld') return;
     this.cropTickAccum = 0;
 
     const px = Math.floor(this.camera.position.x);
     const pz = Math.floor(this.camera.position.z);
-    for (let s = 0; s < 14; s++) {
+    for (let s = 0; s < 16; s++) {
       const rx = px + Math.floor((Math.random() - 0.5) * 40);
       const rz = pz + Math.floor((Math.random() - 0.5) * 40);
       const baseH = getTerrainHeightAt(rx, rz);
@@ -5251,10 +6225,13 @@ export class WebCraftEngine {
             this.setGlobalBlock(rx, y, rz, BLOCKS.FARMLAND, true, true);
           }
           const above = this.getGlobalBlock(rx, y + 1, rz);
-          if (isWheatCropBlock(above) && Math.random() < (wet ? 0.45 : 0.2)) {
+          if (isWheatCropBlock(above) && Math.random() < (wet ? 0.55 : 0.2)) {
             const nextStage = getNextWheatStage(above);
             if (nextStage !== null) {
               this.setGlobalBlock(rx, y + 1, rz, nextStage, true, true);
+              if (Math.abs(rx - px) < 16 && Math.abs(rz - pz) < 16) {
+                this.spawnParticles(rx + 0.5, y + 1.45, rz + 0.5, 4, 0.38, 0.9, 0.42, 1.2, 1, 0.06, 0.4);
+              }
             }
           }
         }
@@ -5272,17 +6249,22 @@ export class WebCraftEngine {
     let tamedWolvesCount = 0;
     for (const m of this.entities) {
       if (m.state === 'ko') continue;
-      if (m.type === 'wolf' && m.tamed) tamedWolvesCount++;
+      if ((m.type === 'wolf' || m.type === 'fox') && m.tamed) tamedWolvesCount++;
       if (isBossMobType(m.type)) {
         const d = this.camera.position.distanceTo(m.group.position);
         if (d < bestBossDist) {
           bestBossDist = d;
           activeBoss = {
             id: String(m.id),
-            name: m.type === 'elder_guardian' ? 'Thần Biển Cả (Elder Guardian)' : 'Chúa Tể Dung Nham (Lava Overlord)',
+            name:
+              m.type === 'sculk_warden'
+                ? 'Vệ Binh Bóng Tối (Warden)'
+                : m.type === 'elder_guardian'
+                  ? 'Thần Biển Cả (Elder Guardian)'
+                  : 'Chúa Tể Dung Nham (Lava Overlord)',
             hp: Math.max(0, Math.ceil(m.hp)),
             maxHp: m.maxHp,
-            type: m.type as 'elder_guardian' | 'lava_overlord',
+            type: m.type as 'elder_guardian' | 'lava_overlord' | 'sculk_warden',
           };
         }
       }
@@ -5335,7 +6317,7 @@ export class WebCraftEngine {
 
     const armorBonus = getEnchantedArmorBonus(this.invState.enchants, Object.values(this.invState.equipment));
     this.callbacks.onHUDUpdate({
-      hp: Math.ceil(this.hp),
+      hp: Math.round(this.hp * 2) / 2,
       maxHp: this.maxHp,
       food: Math.ceil(this.food),
       maxFood: this.maxFood,
@@ -5372,7 +6354,7 @@ export class WebCraftEngine {
       durability: this.invState.durability,
       enchants: this.invState.enchants ?? {},
       homeCoords: { x: Math.floor(this.spawnX), y: Math.floor(this.spawnY), z: Math.floor(this.spawnZ) },
-      yaw: _euler.setFromQuaternion(this.camera.quaternion).y,
+      yaw: _euler.setFromQuaternion(this.camera.quaternion, 'YXZ').y,
       activeChest: this.openChestKey ? { key: this.openChestKey, items: this.chests.get(this.openChestKey) ?? {} } : null,
       mobileControls: this.mobileControls,
       isBlocking: this.isBlocking,
@@ -5644,7 +6626,7 @@ export class WebCraftEngine {
   }
 
   private updateFallingLeaves(dt: number) {
-    // Biome-specific falling leaves, pink sakura petals, realistic snowfall & MAXIMUM leaf fall density in Forest Sleep!
+    // Biome-specific falling leaves, pink sakura petals & snowflakes rendered in ONE pooled InstancedMesh draw call!
     const isSleep = this.currentBiome === 'forest_sleep';
     const isSnow = this.currentBiome === 'snow';
     const isSakura = this.currentBiome === 'sakura_glade';
@@ -5662,46 +6644,58 @@ export class WebCraftEngine {
               ? 36
               : 26;
 
+    const pushLeafColor = (kind: 'oak' | 'birch' | 'yellow' | 'orange' | 'red' | 'sakura' | 'snow'): [number, number, number] => {
+      if (kind === 'sakura') return [0.98, 0.66, 0.83];
+      if (kind === 'snow') return [0.97, 0.98, 1.0];
+      if (kind === 'birch') return [0.85, 0.66, 0.2];
+      if (kind === 'yellow') return [0.96, 0.77, 0.19];
+      if (kind === 'orange') return [0.95, 0.49, 0.09];
+      if (kind === 'red') return [0.84, 0.21, 0.18];
+      return [0.37, 0.64, 0.2];
+    };
+
     this.leafSpawnAccum += dt;
-    if (this.leafSpawnAccum >= spawnInterval && this.leafDrops.length < maxDrops) {
+    if (this.leafSpawnAccum >= spawnInterval && this.leafDrops.length < maxDrops && this.leafDrops.length < MAX_LEAF_DROPS) {
       this.leafSpawnAccum = 0;
       const rx = Math.floor(this.camera.position.x + (Math.random() - 0.5) * 24);
       const rz = Math.floor(this.camera.position.z + (Math.random() - 0.5) * 24);
       if (isSakura && !this.inCave && Math.random() < 0.72) {
-        const mesh = new THREE.Mesh(this.leafGeo, this.sakuraPetalMat);
-        mesh.scale.setScalar(0.85 + Math.random() * 0.45);
         const startY = Math.max(this.camera.position.y + 4 + Math.random() * 7, getTerrainHeightAt(rx, rz) + 5 + Math.random() * 4);
-        mesh.position.set(rx + Math.random(), startY, rz + Math.random());
-        this.scene.add(mesh);
+        const [r, g, b] = pushLeafColor('sakura');
         this.leafDrops.push({
-          x: mesh.position.x,
-          y: mesh.position.y,
-          z: mesh.position.z,
+          x: rx + Math.random(),
+          y: startY,
+          z: rz + Math.random(),
           vx: 0.48 + Math.random() * 0.45,
           vy: -0.78 - Math.random() * 0.38,
           vz: (Math.random() - 0.5) * 0.45,
           phase: Math.random() * Math.PI * 2,
           life: 8.5,
+          scale: 0.85 + Math.random() * 0.45,
+          r,
+          g,
+          b,
           kind: 'sakura',
-          mesh,
         });
+        this.leafColorsDirty = true;
       } else if (isSnow && !this.inCave) {
-        const mesh = new THREE.Mesh(this.leafGeo, this.snowFlakeMat);
-        mesh.scale.setScalar(0.55 + Math.random() * 0.45);
-        mesh.position.set(rx + Math.random(), this.camera.position.y + 8 + Math.random() * 4, rz + Math.random());
-        this.scene.add(mesh);
+        const [r, g, b] = pushLeafColor('snow');
         this.leafDrops.push({
-          x: mesh.position.x,
-          y: mesh.position.y,
-          z: mesh.position.z,
+          x: rx + Math.random(),
+          y: this.camera.position.y + 8 + Math.random() * 4,
+          z: rz + Math.random(),
           vx: 0.45 + Math.random() * 0.55,
           vy: -1.7 - Math.random() * 0.8,
           vz: (Math.random() - 0.5) * 0.5,
           phase: Math.random() * Math.PI * 2,
           life: 6.5,
+          scale: 0.55 + Math.random() * 0.45,
+          r,
+          g,
+          b,
           kind: 'snow',
-          mesh,
         });
+        this.leafColorsDirty = true;
       } else {
         const topY = getTerrainHeightAt(rx, rz);
         for (let dy = 3; dy <= 10; dy++) {
@@ -5734,35 +6728,23 @@ export class WebCraftEngine {
                         : b === BLOCKS.SLEEP_LEAVES_RED
                           ? 'red'
                           : 'oak';
-            const mat =
-              kind === 'sakura'
-                ? this.sakuraPetalMat
-                : kind === 'snow'
-                  ? this.snowFlakeMat
-                  : kind === 'birch'
-                    ? this.birchLeafMat
-                    : kind === 'yellow'
-                      ? this.sleepYellowLeafMat
-                      : kind === 'orange'
-                        ? this.sleepOrangeLeafMat
-                        : kind === 'red'
-                          ? this.sleepRedLeafMat
-                          : this.oakLeafMat;
-            const mesh = new THREE.Mesh(this.leafGeo, mat);
-            mesh.position.set(rx + Math.random(), topY + dy - 0.1, rz + Math.random());
-            this.scene.add(mesh);
+            const [cr, cg, cb] = pushLeafColor(kind);
             this.leafDrops.push({
-              x: mesh.position.x,
-              y: mesh.position.y,
-              z: mesh.position.z,
+              x: rx + Math.random(),
+              y: topY + dy - 0.1,
+              z: rz + Math.random(),
               vx: 0.35 + Math.random() * 0.4,
               vy: -0.9 - Math.random() * 0.38,
               vz: (Math.random() - 0.5) * 0.4,
               phase: Math.random() * Math.PI * 2,
               life: 7.5,
+              scale: 1.0,
+              r: cr,
+              g: cg,
+              b: cb,
               kind,
-              mesh,
             });
+            this.leafColorsDirty = true;
             break;
           }
         }
@@ -5776,8 +6758,6 @@ export class WebCraftEngine {
       lf.x += (lf.vx + Math.sin(lf.phase) * 0.55) * dt;
       lf.y += lf.vy * dt;
       lf.z += (lf.vz + Math.cos(lf.phase * 0.8) * 0.4) * dt;
-      lf.mesh.position.set(lf.x, lf.y, lf.z);
-      lf.mesh.rotation.set(Math.sin(lf.phase) * 0.7, lf.phase * 0.9, Math.cos(lf.phase) * 0.6);
 
       const bx = Math.floor(lf.x);
       const by = Math.floor(lf.y);
@@ -5789,9 +6769,39 @@ export class WebCraftEngine {
             this.setGlobalBlock(bx, by + 1, bz, lf.kind === 'sakura' ? BLOCKS.FALLEN_PETAL : BLOCKS.FALLEN_LEAF, true, true);
           }
         }
-        this.scene.remove(lf.mesh);
-        this.leafDrops.splice(i, 1);
+        const last = this.leafDrops.length - 1;
+        if (i !== last) this.leafDrops[i] = this.leafDrops[last];
+        this.leafDrops.pop();
+        this.leafColorsDirty = true;
       }
+    }
+
+    const activeCount = this.leafDrops.length;
+    if (activeCount > 0 || this.prevLeafActiveCount > 0) {
+      for (let i = 0; i < activeCount; i++) {
+        const lf = this.leafDrops[i];
+        _vec3A.set(lf.x, lf.y, lf.z);
+        _leafEuler.set(Math.sin(lf.phase) * 0.7, lf.phase * 0.9, Math.cos(lf.phase) * 0.6);
+        _quat.setFromEuler(_leafEuler);
+        _scale.set(lf.scale, lf.scale, lf.scale);
+        _mat4.compose(_vec3A, _quat, _scale);
+        this.leafInstanceMesh.setMatrixAt(i, _mat4);
+        if (this.leafColorsDirty) {
+          this.leafInstanceMesh.setColorAt(i, _color.setRGB(lf.r, lf.g, lf.b));
+        }
+      }
+      if (activeCount < this.prevLeafActiveCount) {
+        _mat4.makeScale(0, 0, 0);
+        for (let i = activeCount; i < this.prevLeafActiveCount; i++) {
+          this.leafInstanceMesh.setMatrixAt(i, _mat4);
+        }
+      }
+      this.leafInstanceMesh.instanceMatrix.needsUpdate = true;
+      if (this.leafColorsDirty && this.leafInstanceMesh.instanceColor) {
+        this.leafInstanceMesh.instanceColor.needsUpdate = true;
+        this.leafColorsDirty = false;
+      }
+      this.prevLeafActiveCount = activeCount;
     }
   }
 
@@ -5843,9 +6853,11 @@ export class WebCraftEngine {
           this.handGroup.visible = true;
           this.leftHandGroup.visible = true;
           this.elapsedSeconds += simDt;
+          this.targetHighlightTimer = Math.max(0, this.targetHighlightTimer - simDt);
           this.updatePlayer(simDt);
           this.loadChunksAround(this.camera.position.x, this.camera.position.z, false);
           this.processChunkQueue();
+          this.updateChunkLayerVisibility(false);
           this.updateTargetHighlight();
           this.updateMining(simDt);
           this.updateCrops(simDt);
@@ -5859,7 +6871,7 @@ export class WebCraftEngine {
           this.updateExplosivesAndEffects(simDt);
           this.updateParticles(simDt);
           this.hudSyncAccum += simDt;
-          if (this.hudSyncAccum >= 0.1) {
+          if (this.hudSyncAccum >= 0.15) {
             this.hudSyncAccum = 0;
             this.emitHUD();
           }
@@ -5882,7 +6894,15 @@ export class WebCraftEngine {
       if (this.shakeTrauma > 0) {
         this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.2);
         const shake = this.shakeTrauma * this.shakeTrauma * 0.04;
-        this.camera.rotation.z += (Math.random() - 0.5) * shake;
+        _euler.setFromQuaternion(this.camera.quaternion, 'YXZ');
+        _euler.z = (Math.random() - 0.5) * shake;
+        this.camera.quaternion.setFromEuler(_euler);
+      } else {
+        _euler.setFromQuaternion(this.camera.quaternion, 'YXZ');
+        if (Math.abs(_euler.z) > 1e-5) {
+          _euler.z = 0;
+          this.camera.quaternion.setFromEuler(_euler);
+        }
       }
 
       // Render 3rd-person handsome balanced character rig without mutating physics camera position!
@@ -5893,8 +6913,8 @@ export class WebCraftEngine {
         const eyeX = this.camera.position.x;
         const eyeY = this.camera.position.y;
         const eyeZ = this.camera.position.z;
-        const savedQuat = this.camera.quaternion.clone();
-        const savedEuler = _euler.setFromQuaternion(savedQuat, 'YXZ');
+        _savedQuat.copy(this.camera.quaternion);
+        const savedEuler = _euler.setFromQuaternion(_savedQuat, 'YXZ');
         const playerYaw = savedEuler.y;
 
         this.playerRig.root.visible = true;
@@ -5926,7 +6946,7 @@ export class WebCraftEngine {
           });
         }
 
-        const dir = new THREE.Vector3();
+        const dir = _vec3B;
         this.camera.getWorldDirection(dir);
         const offsetSign = this.cameraMode === 'third_back' ? -1 : 1;
         const targetDist = this.cameraMode === 'third_back' ? 3.8 : 3.3;
@@ -5950,7 +6970,7 @@ export class WebCraftEngine {
         this.renderer.render(this.scene, this.camera);
 
         this.camera.position.set(eyeX, eyeY, eyeZ);
-        this.camera.quaternion.copy(savedQuat);
+        this.camera.quaternion.copy(_savedQuat);
       } else {
         if (this.playerRig) this.playerRig.root.visible = false;
         const physicsEyeY = this.camera.position.y;
@@ -6072,20 +7092,20 @@ export class WebCraftEngine {
       { body: 0xf472b6, wing: 0xbe185d, belly: 0xfce7f3 }, // sakura finch
       { body: 0x1e293b, wing: 0x0f172a, belly: 0xe2e8f0 }, // swallow
     ];
-    const birdCount = this.isSoftwareGl ? 6 : 12;
+    const birdCount = this.isSoftwareGl || this.graphicsQuality === 'balanced' ? 6 : 10;
     const bodyGeo = new THREE.BoxGeometry(0.18, 0.14, 0.34);
     const wingGeo = new THREE.BoxGeometry(0.32, 0.04, 0.18);
     const beakGeo = new THREE.BoxGeometry(0.06, 0.05, 0.11);
     const tailGeo = new THREE.BoxGeometry(0.12, 0.04, 0.18);
-    const beakMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.7 });
+    const beakMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
 
     for (let i = 0; i < birdCount; i++) {
       const p = palettes[i % palettes.length];
       const g = new THREE.Group();
-      const bodyMat = new THREE.MeshStandardMaterial({ color: p.body, roughness: 0.75 });
-      const wingMat = new THREE.MeshStandardMaterial({ color: p.wing, roughness: 0.8 });
+      const bodyMat = new THREE.MeshLambertMaterial({ color: p.body });
+      const wingMat = new THREE.MeshLambertMaterial({ color: p.wing });
       const body = new THREE.Mesh(bodyGeo, bodyMat);
-      body.castShadow = !this.isSoftwareGl;
+      body.castShadow = false;
       const beak = new THREE.Mesh(beakGeo, beakMat);
       beak.position.set(0, 0.01, 0.22);
       const tail = new THREE.Mesh(tailGeo, wingMat);
@@ -6094,10 +7114,10 @@ export class WebCraftEngine {
 
       const wingL = new THREE.Mesh(wingGeo, wingMat);
       wingL.position.set(-0.22, 0.03, 0);
-      wingL.castShadow = !this.isSoftwareGl;
+      wingL.castShadow = false;
       const wingR = new THREE.Mesh(wingGeo, wingMat);
       wingR.position.set(0.22, 0.03, 0);
-      wingR.castShadow = !this.isSoftwareGl;
+      wingR.castShadow = false;
 
       g.add(body, beak, tail, wingL, wingR);
       this.birdGroup.add(g);
@@ -6113,6 +7133,8 @@ export class WebCraftEngine {
         speed: 0.18 + Math.random() * 0.18,
         alt: 13 + Math.random() * 14,
         flapPhase: Math.random() * Math.PI * 2,
+        groundH: GROUND_LEVEL,
+        sampleTimer: (i * 0.09) % 0.45,
       });
     }
     this.scene.add(this.birdGroup);
@@ -6124,16 +7146,24 @@ export class WebCraftEngine {
       this.farWireframeLine.geometry.dispose();
       this.farWireframeLine = null;
     }
-    const drawDist = this.settings.drawDistance || 3;
+    const drawDist = this.settings.drawDistance || 2;
     const innerR = Math.max(44, (drawDist + 0.5) * CHUNK_SIZE);
-    const outerR = innerR + 180;
-    const step = 16;
+    const outerR = innerR + 96;
+    const step = 32;
     const snapX = Math.floor(centerX / step) * step;
     const snapZ = Math.floor(centerZ / step) * step;
     const halfCells = Math.ceil(outerR / step);
     const positions: number[] = [];
 
-    const sampleH = (wx: number, wz: number) => Math.max(WATER_LEVEL, getTerrainHeightAt(wx, wz)) + 0.3;
+    const heightCache = new Map<string, number>();
+    const sampleH = (wx: number, wz: number) => {
+      const key = `${wx},${wz}`;
+      const cached = heightCache.get(key);
+      if (cached !== undefined) return cached;
+      const val = Math.max(WATER_LEVEL, getTerrainHeightAt(wx, wz)) + 0.3;
+      heightCache.set(key, val);
+      return val;
+    };
 
     for (let ix = -halfCells; ix < halfCells; ix++) {
       for (let iz = -halfCells; iz < halfCells; iz++) {
@@ -6169,14 +7199,15 @@ export class WebCraftEngine {
   }
 
   private updateFarWireframeAndBirds(dt: number) {
+    if (this.gameState !== 'playing') return;
     const px = this.camera.position.x;
     const pz = this.camera.position.z;
-    const drawDist = this.settings.drawDistance || 3;
+    const drawDist = this.settings.drawDistance || 2;
     if (
       this.dimension === 'overworld' &&
       (Number.isNaN(this.lastWireX) ||
         drawDist !== this.lastWireDrawDist ||
-        Math.hypot(px - this.lastWireX, pz - this.lastWireZ) > 32)
+        Math.hypot(px - this.lastWireX, pz - this.lastWireZ) > 48)
     ) {
       this.rebuildFarWireframe(px, pz);
     }
@@ -6190,8 +7221,12 @@ export class WebCraftEngine {
           b.flapPhase += dt * 11.5;
           const bx = px + b.offsetX + Math.cos(b.angle) * b.radius;
           const bz = pz + b.offsetZ + Math.sin(b.angle) * b.radius;
-          const groundH = Math.max(WATER_LEVEL + 1, getTerrainHeightAt(Math.floor(bx), Math.floor(bz)));
-          const by = groundH + b.alt + Math.sin(b.flapPhase * 0.12) * 1.4;
+          b.sampleTimer -= dt;
+          if (b.sampleTimer <= 0) {
+            b.sampleTimer = 0.45;
+            b.groundH = Math.max(WATER_LEVEL + 1, getTerrainHeightAt(Math.floor(bx), Math.floor(bz)));
+          }
+          const by = b.groundH + b.alt + Math.sin(b.flapPhase * 0.12) * 1.4;
           b.group.position.set(bx, by, bz);
           b.group.rotation.y = -b.angle;
           const flap = Math.sin(b.flapPhase) * 0.65;

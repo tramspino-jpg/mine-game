@@ -11,6 +11,7 @@ import {
 import { DimensionType, FurnaceSnapshot, ItemId, WeatherType } from './types';
 
 export const SAVE_STORAGE_KEY = 'webcraft_v5_save_v1';
+export const LEGACY_STORAGE_KEY = 'webcraft_saved_world_v1';
 export const WORLD_SLOTS_INDEX_KEY = 'webcraft_v5_slots_v1';
 export const ACTIVE_WORLD_KEY = 'webcraft_v5_active_world_v1';
 export const SETTINGS_STORAGE_KEY = 'webcraft_v5_settings_v1';
@@ -247,6 +248,21 @@ export function clearSavedGame(worldId?: string): void {
     window.localStorage.removeItem(getWorldKey(worldId ?? getActiveWorldId()));
   } catch {
     // Ignore storage errors inside restricted sandboxes
+  }
+}
+
+export function clearAllWorldSlots(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const slots = listWorldSlots();
+    for (const s of slots) {
+      window.localStorage.removeItem(getWorldKey(s.id));
+    }
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    window.localStorage.removeItem(WORLD_SLOTS_INDEX_KEY);
+    window.localStorage.removeItem(ACTIVE_WORLD_KEY);
+  } catch {
+    // Ignore storage errors
   }
 }
 

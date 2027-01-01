@@ -1,7 +1,12 @@
+import { AMETHYST_500_RECIPES, AMETHYST_RECIPES, METAL_500_RECIPES } from './amethystExpansion';
+import { EXTRA_500_RECIPES } from './deepDarkExpansion';
+import { canCraftRecipe, getItemCount } from './crafting';
 import { BLOCKS, CRAFTING_RECIPES, CraftingRecipe, ITEM_MAP, ItemId } from './types';
 
 export const RECIPE_CATEGORIES = [
   'Tất cả',
+  'Bóng Tối & Tinh Quang',
+  'Thạch Anh Tím',
   'Rừng Ngủ Thu',
   'Giáp & Khiên',
   'Lò nung & Đá',
@@ -159,6 +164,19 @@ function buildAllRecipes(): RichRecipe[] {
     });
   }
 
+  // 3. 50 Dedicated Amethyst ("Thạch Anh Tím") Recipes
+  for (const r of AMETHYST_RECIPES) {
+    const outName = ITEM_MAP.get(r.outputId)?.name ?? String(r.outputId);
+    const displayName = r.name ?? outName;
+    const ingNames = r.ingredients.map((i) => ITEM_MAP.get(i.id)?.name ?? String(i.id)).join(' ');
+    result.push({
+      ...r,
+      name: displayName,
+      category: 'Thạch Anh Tím',
+      searchText: `${displayName} ${outName} amethyst thạch anh tím ${ingNames} ${r.id}`.toLowerCase(),
+    });
+  }
+
   // 2. 50 Dedicated Forest Sleep ("Rừng Ngủ Thu") Recipes
   for (const r of FOREST_SLEEP_RECIPES) {
     const outName = ITEM_MAP.get(r.outputId)?.name ?? String(r.outputId);
@@ -172,8 +190,50 @@ function buildAllRecipes(): RichRecipe[] {
     });
   }
 
-  // 3. Procedural catalog reaching 5,050+ unique valid recipes
-  const targetTotal = 5050;
+  // 3b. 500 Recipes using Amethyst as an ingredient
+  for (const r of AMETHYST_500_RECIPES) {
+    const outName = ITEM_MAP.get(r.outputId)?.name ?? String(r.outputId);
+    const displayName = r.name ?? outName;
+    const ingNames = r.ingredients.map((i) => ITEM_MAP.get(i.id)?.name ?? String(i.id)).join(' ');
+    result.push({
+      ...r,
+      name: displayName,
+      category: 'Thạch Anh Tím',
+      searchText: `${displayName} ${outName} amethyst thạch anh tím ${ingNames} ${r.id}`.toLowerCase(),
+    });
+  }
+
+  // 3c. 500 Recipes for Iron, Copper & Gold (buckets, armor, tools, rails, lamps)
+  for (const r of METAL_500_RECIPES) {
+    const outName = ITEM_MAP.get(r.outputId)?.name ?? String(r.outputId);
+    const displayName = r.name ?? outName;
+    const ingNames = r.ingredients.map((i) => ITEM_MAP.get(i.id)?.name ?? String(i.id)).join(' ');
+    result.push({
+      ...r,
+      name: displayName,
+      category: 'Quặng & Kim loại',
+      searchText: `${displayName} ${outName} sắt đồng vàng iron copper gold ${ingNames} ${r.id}`.toLowerCase(),
+    });
+  }
+
+  // 3c2. 500 Extra Recipes (Starfruit, Bell, Deep Dark Sculk, Walkable Stairs)
+  for (const r of EXTRA_500_RECIPES) {
+    const outName = ITEM_MAP.get(r.outputId)?.name ?? String(r.outputId);
+    const displayName = r.name ?? outName;
+    const ingNames = r.ingredients.map((i) => ITEM_MAP.get(i.id)?.name ?? String(i.id)).join(' ');
+    const cat = (RECIPE_CATEGORIES as readonly string[]).includes(r.category ?? '')
+      ? (r.category as Exclude<RecipeCategory, 'Tất cả'>)
+      : 'Bóng Tối & Tinh Quang';
+    result.push({
+      ...r,
+      name: displayName,
+      category: cat,
+      searchText: `${displayName} ${outName} ${cat} ${ingNames} ${r.id}`.toLowerCase(),
+    });
+  }
+
+  // 3d. Procedural catalog reaching 5,050+ unique valid recipes
+  const targetTotal = Math.max(5050, result.length);
   let seq = 0;
   for (let pIdx = 0; result.length < targetTotal; pIdx++) {
     const prefix = STYLE_PREFIXES[pIdx % STYLE_PREFIXES.length];
@@ -221,4 +281,110 @@ function buildAllRecipes(): RichRecipe[] {
 export const ALL_RECIPES: RichRecipe[] = buildAllRecipes();
 export const RECIPE_BY_ID = new Map<string, RichRecipe>(ALL_RECIPES.map((r) => [r.id, r]));
 export const FOREST_SLEEP_RECIPE_COUNT = FOREST_SLEEP_RECIPES.length;
+export const AMETHYST_DEDICATED_RECIPE_COUNT = AMETHYST_RECIPES.length;
+export const AMETHYST_500_RECIPE_COUNT = AMETHYST_500_RECIPES.length;
+export const METAL_500_RECIPE_COUNT = METAL_500_RECIPES.length;
+export const EXTRA_500_RECIPE_COUNT = EXTRA_500_RECIPES.length;
 export const TOTAL_RECIPE_COUNT = ALL_RECIPES.length;
+
+export interface RecipeSuggestionResult {
+  readyNow: RichRecipe[];
+  almostReady: { recipe: RichRecipe; missingCount: number; missingLabel: string }[];
+}
+
+const SUGGESTION_SCAN_LIMIT = 450;
+
+/**
+ * Smart recipe suggestions based on current inventory:
+ * - readyNow: recipes craftable immediately (up to `maxReady`)
+ * - almostReady: recipes where player already owns at least 1 ingredient and lacks <= 2 item types
+ */
+export function getSuggestedRecipes(
+  inventory: Record<string, number>,
+  maxReady = 6,
+  maxAlmost = 6
+): RecipeSuggestionResult {
+  const readyNow: RichRecipe[] = [];
+  const almostCandidates: { recipe: RichRecipe; missingCount: number; ratio: number; missingLabel: string }[] = [];
+  const seenOutputs = new Set<string>();
+
+  const hasAnyItem = Object.values(inventory).some((c) => (c ?? 0) > 0);
+  if (!hasAnyItem) {
+    // Starter suggestions for an empty bag: wood planks, sticks, crafting table, pickaxe, torch, amethyst block
+    const starterIds = ['planks', 'sticks', 'crafting_table', 'wood_pickaxe', 'torch', 'amy_01_block'];
+    for (const id of starterIds) {
+      const found = RECIPE_BY_ID.get(id);
+      if (found) {
+        almostCandidates.push({
+          recipe: found,
+          missingCount: found.ingredients.reduce((s, ing) => s + ing.count, 0),
+          ratio: 0,
+          missingLabel: found.ingredients.map((i) => `${ITEM_MAP.get(i.id)?.name ?? i.id} ×${i.count}`).join(', '),
+        });
+      }
+    }
+    return {
+      readyNow: [],
+      almostReady: almostCandidates.slice(0, maxAlmost).map(({ recipe, missingCount, missingLabel }) => ({
+        recipe,
+        missingCount,
+        missingLabel,
+      })),
+    };
+  }
+
+  const scanLen = Math.min(ALL_RECIPES.length, SUGGESTION_SCAN_LIMIT);
+  for (let i = 0; i < scanLen; i++) {
+    const r = ALL_RECIPES[i];
+    const outKey = String(r.outputId);
+    if (seenOutputs.has(outKey)) continue;
+
+    if (canCraftRecipe(inventory, r)) {
+      if (readyNow.length < maxReady) {
+        readyNow.push(r);
+        seenOutputs.add(outKey);
+      }
+      continue;
+    }
+
+    if (almostCandidates.length >= maxAlmost * 5) continue;
+    let totalNeed = 0;
+    let totalHave = 0;
+    let missingKinds = 0;
+    let missingTotal = 0;
+    let firstMissing = '';
+    for (const ing of r.ingredients) {
+      const have = getItemCount(inventory, ing.id);
+      totalNeed += ing.count;
+      totalHave += Math.min(have, ing.count);
+      if (have < ing.count) {
+        missingKinds++;
+        const diff = ing.count - have;
+        missingTotal += diff;
+        if (!firstMissing) {
+          const nm = ITEM_MAP.get(ing.id)?.name ?? String(ing.id);
+          firstMissing = `${nm} ×${diff}`;
+        }
+      }
+    }
+    if (totalHave > 0 && missingKinds <= 2) {
+      almostCandidates.push({
+        recipe: r,
+        missingCount: missingTotal,
+        ratio: totalHave / Math.max(1, totalNeed),
+        missingLabel: missingKinds === 1 ? `Thiếu ${firstMissing}` : `Thiếu ${firstMissing}...`,
+      });
+      seenOutputs.add(outKey);
+    }
+  }
+
+  almostCandidates.sort((a, b) => b.ratio - a.ratio || a.missingCount - b.missingCount);
+  return {
+    readyNow,
+    almostReady: almostCandidates.slice(0, maxAlmost).map(({ recipe, missingCount, missingLabel }) => ({
+      recipe,
+      missingCount,
+      missingLabel,
+    })),
+  };
+}

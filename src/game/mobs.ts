@@ -20,7 +20,8 @@ export type MobType =
   | 'chicken'
   | 'frog'
   | 'elder_guardian'
-  | 'lava_overlord';
+  | 'lava_overlord'
+  | 'sculk_warden';
 
 export interface MobEntity {
   id: number;
@@ -43,12 +44,14 @@ export interface MobEntity {
   homeZ?: number;
   leashRadius?: number;
   tamed?: boolean;
+  isSitting?: boolean;
   isBaby?: boolean;
   loveTimer?: number;
   breedCooldown?: number;
   rangedCooldown?: number;
   collarMesh?: THREE.Mesh;
   vocalTimer?: number;
+  emergeTimer?: number;
 }
 
 export const MIN_HOSTILE_SPAWN_DISTANCE = 24;
@@ -56,7 +59,7 @@ export const MAX_HOSTILES_PER_CHUNK = 5;
 export const HOSTILE_SPAWN_LIGHT_THRESHOLD = 0.38;
 
 export function isBossMobType(type: MobType): boolean {
-  return type === 'elder_guardian' || type === 'lava_overlord';
+  return type === 'elder_guardian' || type === 'lava_overlord' || type === 'sculk_warden';
 }
 
 export function isHostileMobType(type: MobType): boolean {
@@ -67,12 +70,22 @@ export function isHostileMobType(type: MobType): boolean {
     type === 'skeleton' ||
     type === 'spider' ||
     type === 'elder_guardian' ||
-    type === 'lava_overlord'
+    type === 'lava_overlord' ||
+    type === 'sculk_warden'
   );
 }
 
 export function isTamingItem(type: MobType, itemId: ItemId | null): boolean {
-  return type === 'wolf' && itemId === 'bone';
+  if (type === 'wolf') return itemId === 'bone';
+  if (type === 'fox') return itemId === 'starfruit' || itemId === 'honeycomb' || itemId === 'cooked_chicken';
+  return false;
+}
+
+export function isPetHealItem(type: MobType, itemId: ItemId | null): boolean {
+  if (!itemId) return false;
+  if (type === 'wolf') return getBreedingFood('wolf').includes(itemId);
+  if (type === 'fox') return getBreedingFood('fox').includes(itemId) || itemId === 'cooked_meat';
+  return false;
 }
 
 export function getBreedingFood(type: MobType): ItemId[] {
@@ -84,6 +97,8 @@ export function getBreedingFood(type: MobType): ItemId[] {
       return ['wheat', 'bread'];
     case 'chicken':
       return ['wheat_seeds'];
+    case 'fox':
+      return ['honeycomb', 'cooked_chicken', 'starfruit'];
     case 'wolf':
       return [
         'cooked_meat',
@@ -104,7 +119,7 @@ export function getBreedingFood(type: MobType): ItemId[] {
 
 export function canBreedMobWithItem(type: MobType, itemId: ItemId | null, tamed = false, isBaby = false): boolean {
   if (!itemId || isBaby) return false;
-  if (type === 'wolf' && !tamed) return false;
+  if ((type === 'wolf' || type === 'fox') && !tamed) return false;
   return getBreedingFood(type).includes(itemId);
 }
 
@@ -402,12 +417,16 @@ export function createMobModel(
     tail.mesh.position.set(0, 0.36, -0.48);
     const tailTip = makePart(new THREE.BoxGeometry(0.19, 0.17, 0.16), tip, 0.9);
     tailTip.mesh.position.set(0, 0.36, -0.68);
+    const foxCollar = makePart(new THREE.BoxGeometry(0.38, 0.08, 0.1), 0x10b981, 0.5);
+    foxCollar.mesh.position.set(0, 0.34, 0.25);
+    foxCollar.mesh.visible = false;
+    group.userData.collarMesh = foxCollar.mesh;
     const legGeo = new THREE.BoxGeometry(0.1, 0.24, 0.1);
     const l1 = makePart(legGeo, 0x3e2723, 0.88); l1.mesh.position.set(-0.12, 0.12, 0.2);
     const l2 = makePart(legGeo, 0x3e2723, 0.88); l2.mesh.position.set(0.12, 0.12, 0.2);
     const l3 = makePart(legGeo, 0x3e2723, 0.88); l3.mesh.position.set(-0.12, 0.12, -0.2);
     const l4 = makePart(legGeo, 0x3e2723, 0.88); l4.mesh.position.set(0.12, 0.12, -0.2);
-    group.add(body.mesh, head.mesh, snout.mesh, nose.mesh, earL.mesh, earR.mesh, tail.mesh, tailTip.mesh, l1.mesh, l2.mesh, l3.mesh, l4.mesh);
+    group.add(body.mesh, head.mesh, snout.mesh, nose.mesh, earL.mesh, earR.mesh, tail.mesh, tailTip.mesh, foxCollar.mesh, l1.mesh, l2.mesh, l3.mesh, l4.mesh);
     limbs.push(l1.mesh, l2.mesh, l3.mesh, l4.mesh);
     bodyMaterials.push(body.mat, head.mat, tail.mat);
   } else if (type === 'dolphin') {
@@ -593,6 +612,46 @@ export function createMobModel(
     group.add(chest.mesh, magmaCore, head.mesh, hL.mesh, hR.mesh, eL, eR, armL.mesh, armR.mesh, legL.mesh, legR.mesh);
     limbs.push(legL.mesh, legR.mesh, armL.mesh, armR.mesh);
     bodyMaterials.push(chest.mat, head.mat, armL.mat, armR.mat);
+  } else if (type === 'sculk_warden') {
+    // Towering Deep Dark Warden boss with glowing cyan chest soul ribs & vibrating antler sensors
+    shadow.scale.setScalar(2.75);
+    const torso = makePart(new THREE.BoxGeometry(1.42, 1.52, 0.88), 0x0a252e, 0.62, 0.25);
+    torso.mesh.position.y = 1.66;
+    const soulCore = new THREE.Mesh(
+      new THREE.BoxGeometry(0.92, 0.96, 0.92),
+      new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 1.55, roughness: 0.2 })
+    );
+    soulCore.position.y = 1.68;
+    // Rib slats across glowing chest
+    for (const ry of [1.44, 1.68, 1.92]) {
+      const rib = makePart(new THREE.BoxGeometry(1.06, 0.1, 0.96), 0x06161c, 0.5);
+      rib.mesh.position.y = ry;
+      group.add(rib.mesh);
+    }
+    const head = makePart(new THREE.BoxGeometry(0.94, 0.78, 0.68), 0x0c2d38, 0.55, 0.2);
+    head.mesh.position.y = 2.74;
+    const mouth = new THREE.Mesh(
+      new THREE.BoxGeometry(0.56, 0.24, 0.1),
+      new THREE.MeshStandardMaterial({ color: 0x083344, emissive: 0x0891b2, emissiveIntensity: 0.9, roughness: 0.35 })
+    );
+    mouth.position.set(0, 2.58, 0.34);
+    // Pulsing cyan vibration antler tendrils
+    const antlerMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x22d3ee, emissiveIntensity: 1.35, roughness: 0.25 });
+    const aL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.72, 0.14), antlerMat);
+    aL.position.set(-0.56, 3.06, 0.04); aL.rotation.z = 0.42;
+    const aR = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.72, 0.14), antlerMat);
+    aR.position.set(0.56, 3.06, 0.04); aR.rotation.z = -0.42;
+    const armL = makePart(new THREE.BoxGeometry(0.46, 1.66, 0.46), 0x081e26, 0.66);
+    armL.mesh.position.set(-0.98, 1.56, 0);
+    const armR = makePart(new THREE.BoxGeometry(0.46, 1.66, 0.46), 0x081e26, 0.66);
+    armR.mesh.position.set(0.98, 1.56, 0);
+    const legL = makePart(new THREE.BoxGeometry(0.44, 0.94, 0.44), 0x06161c, 0.72);
+    legL.mesh.position.set(-0.36, 0.47, 0);
+    const legR = makePart(new THREE.BoxGeometry(0.44, 0.94, 0.44), 0x06161c, 0.72);
+    legR.mesh.position.set(0.36, 0.47, 0);
+    group.add(torso.mesh, soulCore, head.mesh, mouth, aL, aR, armL.mesh, armR.mesh, legL.mesh, legR.mesh);
+    limbs.push(legL.mesh, legR.mesh, armL.mesh, armR.mesh, aL, aR);
+    bodyMaterials.push(torso.mat, head.mat, armL.mat, armR.mat);
   } else {
     // Pig or Cow with biome color variants + eyes, ears & horns/tail
     const isPig = type === 'pig';
@@ -679,6 +738,8 @@ export function getMobDrops(type: MobType, rand: () => number = Math.random): It
       return ['prismarine_shard', 'prismarine_shard', 'prismarine_shard', 'pearl', 'pearl', 'diamond', BLOCKS.SEA_LANTERN, BLOCKS.SEA_LANTERN];
     case 'lava_overlord':
       return ['nether_core', 'nether_core', 'fire_shard', 'fire_shard', 'fire_shard', 'diamond', 'diamond', 'gold_ingot', 'gold_ingot'];
+    case 'sculk_warden':
+      return ['starfruit', 'starfruit', 'diamond', 'diamond', 'emerald', 'emerald', 318, 315];
     default:
       return [];
   }

@@ -81,21 +81,23 @@ export function blockIndex(lx: number, ly: number, lz: number): number {
   return lx + lz * CHUNK_SIZE + ly * CHUNK_SIZE * CHUNK_SIZE;
 }
 
-export function getLocalBlock(data: Uint8Array, lx: number, ly: number, lz: number): number {
+export type ChunkBlockArray = Uint16Array | Uint8Array;
+
+export function getLocalBlock(data: ChunkBlockArray, lx: number, ly: number, lz: number): number {
   if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE || ly < 0 || ly >= CHUNK_HEIGHT) {
     return BLOCKS.AIR;
   }
   return data[blockIndex(lx, ly, lz)];
 }
 
-export function setLocalBlock(data: Uint8Array, lx: number, ly: number, lz: number, id: number): void {
+export function setLocalBlock(data: ChunkBlockArray, lx: number, ly: number, lz: number, id: number): void {
   if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE || ly < 0 || ly >= CHUNK_HEIGHT) {
     return;
   }
   data[blockIndex(lx, ly, lz)] = id;
 }
 
-function placeOakTree(data: Uint8Array, lx: number, baseY: number, lz: number, gx: number, gz: number, isSwamp: boolean) {
+function placeOakTree(data: ChunkBlockArray, lx: number, baseY: number, lz: number, gx: number, gz: number, isSwamp: boolean) {
   const height = isSwamp ? 5 + Math.floor(hash2D(gx, gz, 11) * 2) : 4 + Math.floor(hash2D(gx, gz, 11) * 3);
   for (let ty = 0; ty < height; ty++) {
     setLocalBlock(data, lx, baseY + ty, lz, BLOCKS.WOOD);
@@ -134,7 +136,7 @@ function placeOakTree(data: Uint8Array, lx: number, baseY: number, lz: number, g
   }
 }
 
-function placeSleepTree(data: Uint8Array, lx: number, baseY: number, lz: number, gx: number, gz: number) {
+function placeSleepTree(data: ChunkBlockArray, lx: number, baseY: number, lz: number, gx: number, gz: number) {
   const height = 5 + Math.floor(hash2D(gx, gz, 211) * 3);
   for (let ty = 0; ty < height; ty++) {
     setLocalBlock(data, lx, baseY + ty, lz, BLOCKS.SLEEP_WOOD);
@@ -170,7 +172,7 @@ function placeSleepTree(data: Uint8Array, lx: number, baseY: number, lz: number,
   }
 }
 
-function placeBirchTree(data: Uint8Array, lx: number, baseY: number, lz: number, gx: number, gz: number) {
+function placeBirchTree(data: ChunkBlockArray, lx: number, baseY: number, lz: number, gx: number, gz: number) {
   const height = 5 + Math.floor(hash2D(gx, gz, 21) * 2);
   for (let ty = 0; ty < height; ty++) {
     setLocalBlock(data, lx, baseY + ty, lz, BLOCKS.BIRCH_WOOD);
@@ -188,7 +190,7 @@ function placeBirchTree(data: Uint8Array, lx: number, baseY: number, lz: number,
   }
 }
 
-function placeSwampTree(data: Uint8Array, lx: number, baseY: number, lz: number, gx: number, gz: number) {
+function placeSwampTree(data: ChunkBlockArray, lx: number, baseY: number, lz: number, gx: number, gz: number) {
   const height = 5 + Math.floor(hash2D(gx, gz, 111) * 2);
   for (let ty = 0; ty < height; ty++) {
     setLocalBlock(data, lx, baseY + ty, lz, BLOCKS.SWAMP_WOOD);
@@ -234,7 +236,7 @@ function placeSwampTree(data: Uint8Array, lx: number, baseY: number, lz: number,
   }
 }
 
-function placePineTree(data: Uint8Array, lx: number, baseY: number, lz: number, gx: number, gz: number, snowy = false) {
+function placePineTree(data: ChunkBlockArray, lx: number, baseY: number, lz: number, gx: number, gz: number, snowy = false) {
   const height = 6 + Math.floor(hash2D(gx, gz, 41) * 3);
   const leafId = snowy ? BLOCKS.SNOW_LEAVES : BLOCKS.SPRUCE_LEAVES;
   for (let ty = 0; ty < height; ty++) {
@@ -252,7 +254,7 @@ function placePineTree(data: Uint8Array, lx: number, baseY: number, lz: number, 
   }
 }
 
-function placeSpruceTree(data: Uint8Array, lx: number, baseY: number, lz: number, gx: number, gz: number) {
+function placeSpruceTree(data: ChunkBlockArray, lx: number, baseY: number, lz: number, gx: number, gz: number) {
   const height = 7 + Math.floor(hash2D(gx, gz, 45) * 3);
   for (let ty = 0; ty < height; ty++) {
     setLocalBlock(data, lx, baseY + ty, lz, BLOCKS.SPRUCE_WOOD);
@@ -270,7 +272,7 @@ function placeSpruceTree(data: Uint8Array, lx: number, baseY: number, lz: number
   }
 }
 
-function placeDarkOakTree(data: Uint8Array, lx: number, baseY: number, lz: number, gx: number, gz: number) {
+function placeDarkOakTree(data: ChunkBlockArray, lx: number, baseY: number, lz: number, gx: number, gz: number) {
   const height = 5 + Math.floor(hash2D(gx, gz, 511) * 2);
   for (let ty = 0; ty < height; ty++) {
     setLocalBlock(data, lx, baseY + ty, lz, BLOCKS.DARK_OAK_WOOD);
@@ -292,7 +294,7 @@ function placeDarkOakTree(data: Uint8Array, lx: number, baseY: number, lz: numbe
   }
 }
 
-function placeAcaciaTree(data: Uint8Array, lx: number, baseY: number, lz: number, gx: number, gz: number) {
+function placeAcaciaTree(data: ChunkBlockArray, lx: number, baseY: number, lz: number, gx: number, gz: number) {
   const height = 5 + Math.floor(hash2D(gx, gz, 611) * 2);
   const leanX = hash2D(gx, gz, 612) < 0.5 ? 1 : -1;
   const leanZ = hash2D(gx, gz, 613) < 0.5 ? 1 : -1;
@@ -319,7 +321,7 @@ function placeAcaciaTree(data: Uint8Array, lx: number, baseY: number, lz: number
   }
 }
 
-function placePalmTree(data: Uint8Array, lx: number, baseY: number, lz: number, gx: number, gz: number) {
+function placePalmTree(data: ChunkBlockArray, lx: number, baseY: number, lz: number, gx: number, gz: number) {
   const height = 5 + Math.floor(hash2D(gx, gz, 311) * 3);
   const leanX = hash2D(gx, gz, 312) < 0.5 ? 1 : -1;
   let tx = lx;
@@ -342,7 +344,7 @@ function placePalmTree(data: Uint8Array, lx: number, baseY: number, lz: number, 
   }
 }
 
-function placeSakuraTree(data: Uint8Array, lx: number, baseY: number, lz: number, gx: number, gz: number) {
+function placeSakuraTree(data: ChunkBlockArray, lx: number, baseY: number, lz: number, gx: number, gz: number) {
   const height = 5 + Math.floor(hash2D(gx, gz, 411) * 3);
   for (let ty = 0; ty < height; ty++) {
     setLocalBlock(data, lx, baseY + ty, lz, BLOCKS.SAKURA_WOOD);
@@ -360,11 +362,56 @@ function placeSakuraTree(data: Uint8Array, lx: number, baseY: number, lz: number
   }
 }
 
+function placeJungleTree(data: ChunkBlockArray, lx: number, baseY: number, lz: number, gx: number, gz: number) {
+  const height = 7 + Math.floor(hash2D(gx, gz, 711) * 4);
+  for (let ty = 0; ty < height; ty++) {
+    setLocalBlock(data, lx, baseY + ty, lz, BLOCKS.WOOD);
+    if (ty >= 1 && ty <= height - 2) {
+      if (hash2D(gx + ty, gz, 712) < 0.45 && getLocalBlock(data, lx + 1, baseY + ty, lz) === BLOCKS.AIR) {
+        setLocalBlock(data, lx + 1, baseY + ty, lz, BLOCKS.VINES);
+      }
+      if (hash2D(gx, gz + ty, 713) < 0.45 && getLocalBlock(data, lx, baseY + ty, lz + 1) === BLOCKS.AIR) {
+        setLocalBlock(data, lx, baseY + ty, lz + 1, BLOCKS.VINES);
+      }
+    }
+  }
+  const rad = 3;
+  const canopyBottom = baseY + height - 2;
+  const canopyTop = baseY + height + 2;
+  for (let dx = -rad; dx <= rad; dx++) {
+    for (let dz = -rad; dz <= rad; dz++) {
+      for (let dy = canopyBottom; dy <= canopyTop; dy++) {
+        const dist = Math.abs(dx) + Math.abs(dz) + Math.abs(dy - (baseY + height - 1)) * 0.85;
+        if (dist <= rad + 1.2 && getLocalBlock(data, lx + dx, dy, lz + dz) === BLOCKS.AIR) {
+          setLocalBlock(data, lx + dx, dy, lz + dz, BLOCKS.LEAVES);
+        }
+      }
+    }
+  }
+  for (let dx = -rad; dx <= rad; dx++) {
+    for (let dz = -rad; dz <= rad; dz++) {
+      if (Math.abs(dx) === rad || Math.abs(dz) === rad) {
+        if (getLocalBlock(data, lx + dx, canopyBottom, lz + dz) === BLOCKS.LEAVES && hash2D(gx + dx, gz + dz, 714) < 0.55) {
+          const vineLen = 3 + Math.floor(hash2D(gx + dx, gz + dz, 715) * 4);
+          for (let vy = 1; vy <= vineLen; vy++) {
+            const ty = canopyBottom - vy;
+            if (ty > WATER_LEVEL && getLocalBlock(data, lx + dx, ty, lz + dz) === BLOCKS.AIR) {
+              setLocalBlock(data, lx + dx, ty, lz + dz, BLOCKS.VINES);
+            } else {
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 function isSandySurfaceBlock(id: number): boolean {
   return id === BLOCKS.SAND || id === BLOCKS.RED_SAND || id === BLOCKS.SANDSTONE;
 }
 
-function hasNearbyWater(data: Uint8Array, lx: number, lz: number, radius = 3): boolean {
+function hasNearbyWater(data: ChunkBlockArray, lx: number, lz: number, radius = 3): boolean {
   for (let dx = -radius; dx <= radius; dx++) {
     for (let dz = -radius; dz <= radius; dz++) {
       const nx = lx + dx;
@@ -378,7 +425,7 @@ function hasNearbyWater(data: Uint8Array, lx: number, lz: number, radius = 3): b
   return false;
 }
 
-function maybeAttachBeehive(data: Uint8Array, lx: number, baseY: number, lz: number, gx: number, gz: number) {
+function maybeAttachBeehive(data: ChunkBlockArray, lx: number, baseY: number, lz: number, gx: number, gz: number) {
   if (hash2D(gx, gz, 919) > 0.34) return;
   let flowersNear = 0;
   for (let dx = -3; dx <= 3; dx++) {
@@ -397,7 +444,7 @@ function maybeAttachBeehive(data: Uint8Array, lx: number, baseY: number, lz: num
 }
 
 function placeFallenLog(
-  data: Uint8Array,
+  data: ChunkBlockArray,
   heights: Uint8Array,
   lx: number,
   lz: number,
@@ -498,7 +545,7 @@ function pickUndergroundBlock(gx: number, y: number, gz: number, biome: BiomeTyp
 }
 
 function generateNetherChunkData(cx: number, cz: number): ChunkData {
-  const data = new Uint8Array(CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE);
+  const data = new Uint16Array(CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE);
   const gxOffset = cx * CHUNK_SIZE;
   const gzOffset = cz * CHUNK_SIZE;
   const spawns: MobSpawnPoint[] = [];
@@ -630,7 +677,7 @@ export function generateChunkData(cx: number, cz: number, dimension: DimensionTy
   if (dimension === 'nether') {
     return generateNetherChunkData(cx, cz);
   }
-  const data = new Uint8Array(CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE);
+  const data = new Uint16Array(CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE);
   const gxOffset = cx * CHUNK_SIZE;
   const gzOffset = cz * CHUNK_SIZE;
   const centerBiome = getBiomeAt(gxOffset + 8, gzOffset + 8);
@@ -642,6 +689,13 @@ export function generateChunkData(cx: number, cz: number, dimension: DimensionTy
 
   let minY = 0;
   let maxY = GROUND_LEVEL + 16;
+
+  // Precompute optional spherical Amethyst Geode once per chunk (big perf win vs per-voxel hashing!)
+  const hasGeode = hash2D(cx * 19, cz * 37, 777) < 0.14;
+  const geodeX = gxOffset + 8;
+  const geodeZ = gzOffset + 8;
+  const geodeY = 48 + Math.floor(hash2D(cx, cz, 778) * 42);
+  const geodeR = 6.2;
 
   // 1. Base Terrain, 3D Caves, Deepslate Strata & Depth-Stratified Ores
   for (let x = 0; x < CHUNK_SIZE; x++) {
@@ -669,6 +723,27 @@ export function generateChunkData(cx: number, cz: number, dimension: DimensionTy
             else data[idx] = BLOCKS.AIR;
             continue;
           }
+          // Spherical underground Amethyst Geode (hollow cavern with outer basalt, amethyst+budding wall & sparkling clusters)
+          if (hasGeode && !nearSpawn) {
+            const dyG = y - geodeY;
+            if (dyG >= -geodeR && dyG <= geodeR) {
+              const distSq = (gx - geodeX) * (gx - geodeX) + dyG * dyG + (gz - geodeZ) * (gz - geodeZ);
+              if (distSq <= geodeR * geodeR) {
+                const dist = Math.sqrt(distSq);
+                if (dist >= geodeR - 1.35) {
+                  data[idx] = BLOCKS.BASALT;
+                } else if (dist >= geodeR - 2.65) {
+                  data[idx] = hash2D(gx, gz, y + 779) < 0.14 ? 302 : BLOCKS.AMETHYST_BLOCK;
+                } else if (dist >= geodeR - 3.65 && hash2D(gx, gz, y + 781) < 0.44) {
+                  data[idx] = BLOCKS.AMETHYST_CLUSTER;
+                } else {
+                  data[idx] = BLOCKS.AIR;
+                }
+                continue;
+              }
+            }
+          }
+
           if (!nearSpawn && isCaveAirAt(gx, y, gz, h, biome)) {
             if (y <= 18) data[idx] = BLOCKS.LAVA;
             else if (biome === 'forest' && y > 62 && y < h - 8 && hash2D(gx, gz, y + 313) < 0.08) {
@@ -693,7 +768,9 @@ export function generateChunkData(cx: number, cz: number, dimension: DimensionTy
                       ? BLOCKS.SLEEP_DIRT
                       : biome === 'volcanic'
                         ? BLOCKS.BASALT
-                        : BLOCKS.DIRT;
+                        : biome === 'deep_dark'
+                          ? 317
+                          : BLOCKS.DIRT;
           }
         } else if (y === h) {
           if (!nearSpawn && isRavineAirAt(gx, y, gz, h, rFloor)) {
@@ -730,6 +807,8 @@ export function generateChunkData(cx: number, cz: number, dimension: DimensionTy
             } else if (biome === 'volcanic') {
               const vr = hash2D(gx, gz, 91);
               data[idx] = vr < 0.12 ? BLOCKS.MAGMA_BLOCK : vr < 0.22 ? BLOCKS.TUFF : vr < 0.34 ? BLOCKS.OBSIDIAN : BLOCKS.BASALT;
+            } else if (biome === 'deep_dark') {
+              data[idx] = hash2D(gx, gz, 94) < 0.16 ? 317 : 316;
             } else data[idx] = BLOCKS.GRASS;
           }
         } else if (y <= WATER_LEVEL) {
@@ -748,6 +827,29 @@ export function generateChunkData(cx: number, cz: number, dimension: DimensionTy
           } else {
             data[idx] = BLOCKS.WATER;
           }
+        }
+      }
+    }
+  }
+
+  // 1a. Reduced air exposure for Diamond Ore (50% removed when exposed directly to air)
+  for (let x = 1; x < CHUNK_SIZE - 1; x++) {
+    for (let z = 1; z < CHUNK_SIZE - 1; z++) {
+      const h = heights[x + z * CHUNK_SIZE];
+      const topCheck = Math.min(68, h - 5);
+      for (let y = 6; y < topCheck; y++) {
+        const idx = blockIndex(x, y, z);
+        const b = data[idx];
+        if (b !== BLOCKS.DIAMOND_ORE && b !== BLOCKS.DEEPSLATE_DIAMOND_ORE) continue;
+        const exposed =
+          data[blockIndex(x + 1, y, z)] === BLOCKS.AIR ||
+          data[blockIndex(x - 1, y, z)] === BLOCKS.AIR ||
+          data[blockIndex(x, y + 1, z)] === BLOCKS.AIR ||
+          data[blockIndex(x, y - 1, z)] === BLOCKS.AIR ||
+          data[blockIndex(x, y, z + 1)] === BLOCKS.AIR ||
+          data[blockIndex(x, y, z - 1)] === BLOCKS.AIR;
+        if (exposed && hash2D(gxOffset + x, gzOffset + z, y * 13 + 911) < 0.5) {
+          data[idx] = b === BLOCKS.DEEPSLATE_DIAMOND_ORE ? BLOCKS.DEEPSLATE : BLOCKS.STONE;
         }
       }
     }
@@ -1314,6 +1416,34 @@ export function generateChunkData(cx: number, cz: number, dimension: DimensionTy
         z: gzOffset + rz - 1,
         items: { iron_ingot: 4, string: 6, bread: 4, arrow: 10, emerald: 2, [BLOCKS.COBWEB]: 2 },
       });
+    }
+  } else if (centerBiome === 'deep_dark') {
+    const px = 8;
+    const pz = 8;
+    const py = heights[px + pz * CHUNK_SIZE];
+    if (py >= WATER_LEVEL - 4) {
+      // Sculk Stone altar ring + glowing Sculk Lantern pillars + sanctuary Bell on showcase chunk
+      for (const [dx, dz] of [[-4, -4], [4, -4], [-4, 4], [4, 4]] as [number, number][]) {
+        const lx = px + dx;
+        const lz = pz + dz;
+        const ly = heights[lx + lz * CHUNK_SIZE];
+        setLocalBlock(data, lx, ly + 1, lz, 317);
+        setLocalBlock(data, lx, ly + 2, lz, 317);
+        setLocalBlock(data, lx, ly + 3, lz, 318);
+      }
+      if (Math.hypot(gxOffset + px + 44, gzOffset + pz - 46) < 14 || structRoll < 0.45) {
+        setLocalBlock(data, px - 1, py + 1, pz, 317);
+        setLocalBlock(data, px - 1, py + 2, pz, 317);
+        setLocalBlock(data, px - 1, py + 3, pz, 317);
+        setLocalBlock(data, px + 1, py + 1, pz, 317);
+        setLocalBlock(data, px + 1, py + 2, pz, 317);
+        setLocalBlock(data, px + 1, py + 3, pz, 317);
+        setLocalBlock(data, px, py + 3, pz, 317);
+        setLocalBlock(data, px, py + 2, pz, 315); // Resonant Bell hanging in arch!
+        setLocalBlock(data, px, py + 1, pz, BLOCKS.AIR);
+        setLocalBlock(data, px + 2, py + 1, pz, 318);
+        setLocalBlock(data, px - 2, py + 1, pz, 318);
+      }
     }
   }
 

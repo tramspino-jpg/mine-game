@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEEP_DARK_BLOCK_IDS, DEEP_DARK_STAIR_UV_MAP } from './deepDarkExpansion';
 import { ALL_CARPET_COLORS, DYE_COLORS, EXTRA_BLOCK_IDS } from './decorExpansion';
 import { LAMPS_50 } from './lamps50';
 import { NEW_ITEM_PIXEL_ART } from './newPixelArt';
@@ -112,6 +113,7 @@ export const BLOCK_UVS: Record<number, BlockUVConfig> = {
   [BLOCKS.REDSTONE_ORE]: { all: [18, 3] },
   [BLOCKS.LAPIS_ORE]: { all: [19, 3] },
   [BLOCKS.AMETHYST_BLOCK]: { all: [20, 3] },
+  [BLOCKS.AMETHYST_CLUSTER]: { all: [0, 15], cutout: true, cross: true },
   [BLOCKS.MAGMA_BLOCK]: { all: [21, 3] },
 
   // Underwater Reef & Aquatic Life (Row 3 cols 22..27)
@@ -295,10 +297,54 @@ export const BLOCK_UVS: Record<number, BlockUVConfig> = {
   [EXTRA_BLOCK_IDS.BLUE_TERRACOTTA]: { all: [22, 14] },
   [EXTRA_BLOCK_IDS.YELLOW_TERRACOTTA]: { all: [23, 14] },
 
+  // === Amethyst Geode Blocks (Row 15 cols 11..23) ===
+  [EXTRA_BLOCK_IDS.BUDDING_AMETHYST]: { all: [11, 15] },
+  [EXTRA_BLOCK_IDS.AMETHYST_BRICKS]: { all: [12, 15] },
+  [EXTRA_BLOCK_IDS.AMETHYST_PILLAR]: { all: [13, 15] },
+  [EXTRA_BLOCK_IDS.AMETHYST_LAMP]: { all: [14, 15] },
+  [EXTRA_BLOCK_IDS.AMETHYST_LANTERN]: { all: [15, 15], cutout: true },
+  [EXTRA_BLOCK_IDS.AMETHYST_GLASS]: { all: [16, 15], cutout: true },
+  [EXTRA_BLOCK_IDS.AMETHYST_STAIRS]: { all: [17, 15] },
+  [EXTRA_BLOCK_IDS.AMETHYST_SLAB]: { all: [18, 15] },
+  [EXTRA_BLOCK_IDS.AMETHYST_WALL]: { all: [19, 15] },
+  [EXTRA_BLOCK_IDS.AMETHYST_TABLE]: { all: [20, 15] },
+  [EXTRA_BLOCK_IDS.AMETHYST_CHAIR]: { all: [21, 15] },
+  [EXTRA_BLOCK_IDS.AMETHYST_PEDESTAL]: { all: [22, 15] },
+  [EXTRA_BLOCK_IDS.AMETHYST_CHANDELIER]: { all: [23, 15], cutout: true },
+
+  // === Bell, Deep Dark Sanctuary & 18 Walkable Staircases (Row 15 cols 24..27 + base tile reuse) ===
+  [DEEP_DARK_BLOCK_IDS.BELL]: { all: [24, 15], cutout: true },
+  [DEEP_DARK_BLOCK_IDS.SCULK_SOIL]: { all: [25, 15] },
+  [DEEP_DARK_BLOCK_IDS.SCULK_STONE]: { all: [26, 15] },
+  [DEEP_DARK_BLOCK_IDS.SCULK_LANTERN]: { all: [27, 15] },
+  ...Object.fromEntries(
+    Object.entries(DEEP_DARK_STAIR_UV_MAP).map(([id, uv]) => [
+      Number(id),
+      { all: [uv.col, uv.row] as [number, number], ...(uv.cutout ? { cutout: true } : {}) },
+    ])
+  ),
+
   // === 50 Distinct Glowing Lamps (Row 9 cols 0..31 & Row 10 cols 0..17) ===
   ...Object.fromEntries(
     LAMPS_50.map((l) => [l.id, { all: [l.col, l.row] as [number, number] }])
   ),
+};
+
+// Opaque shaded interior leaf core atlas slots (Row 12 cols 12..24) so transparent leaf cutouts show dense inner foliage instead of hollow air
+export const LEAF_CORE_TILE_MAP: Record<number, [number, number]> = {
+  [BLOCKS.LEAVES]: [12, 12],
+  [BLOCKS.BIRCH_LEAVES]: [13, 12],
+  [BLOCKS.SLEEP_LEAVES_YELLOW]: [14, 12],
+  [BLOCKS.SLEEP_LEAVES_ORANGE]: [15, 12],
+  [BLOCKS.SLEEP_LEAVES_RED]: [16, 12],
+  [BLOCKS.SNOW_LEAVES]: [17, 12],
+  [BLOCKS.PALM_LEAVES]: [18, 12],
+  [BLOCKS.SAKURA_LEAVES]: [19, 12],
+  [BLOCKS.SWAMP_LEAVES]: [20, 12],
+  [BLOCKS.SPRUCE_LEAVES]: [21, 12],
+  [BLOCKS.DARK_OAK_LEAVES]: [22, 12],
+  [BLOCKS.ACACIA_LEAVES]: [23, 12],
+  [EXTRA_BLOCK_IDS.JUNGLE_LEAVES]: [24, 12],
 };
 
 export function getUV(col: number, row: number): [number, number, number, number, number, number, number, number] {
@@ -1246,33 +1292,150 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
     }
   }
 
-  // (6,0) OAK LEAVES (crisp Minecraft cutout cluster leaves!)
-  clearTile(6, 0);
-  const leafPattern = [
-    'AA.AAA.AAA.AAA.A',
-    'ABAAABAAABAAABAA',
-    'AA.ACAAA.ACAAA.A',
-    '.AAA.ABAAA.ABAAA',
-    'ACAAABAA.AAA.ACA',
-    'AAA.ACAAABAAACAA',
-    'ABAAA.AAA.ABAAA.',
-    '.ACAAABAAACAAABA',
-    'AAA.AAA.AAA.AAA.',
-    'ABAAABAAACAAABAA',
-    'AA.ACAAA.AAA.ACA',
-    '.AAA.ABAAABAAA.A',
-    'ACAAABAA.ACAAABA',
-    'AAA.AAA.ABAAA.AA',
-    'ABAAACAAA.AAACAA',
-    '.AAA.ABAAA.AAA.A',
+  // Authentic Minecraft Java 16x16 leaf-cluster matrices (seamless tiling, clean 2px sky gaps, zero pinhole pepper dots!)
+  // '0' = deep interior shadow, '1' = dark leaf edge, '2' = mid leaf body, '3' = sunlit leaf tip, '.' = clean cutout window
+  const MC_LEAF_OAK = [
+    '223210012321..12',
+    '3332111233321123',
+    '23210..012210122',
+    '1100123100101231',
+    '0123233210123320',
+    '1233222101233211',
+    '012210..122110..',
+    '1001123210001232',
+    '2123233212322332',
+    '3233212103332121',
+    '1221001012210010',
+    '..012321..012321',
+    '1012332101123320',
+    '2123221012232211',
+    '1011001211011001',
+    '21..12332001..23',
   ];
-  const leafPal: Record<string, string> = { A: '#3c8527', B: '#58b033', C: '#285e1a' };
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      const ch = leafPattern[y][x];
-      if (ch !== '.') px(6, 0, x, y, leafPal[ch], ch === 'B' ? 190 : ch === 'A' ? 135 : 85);
+  const MC_LEAF_SPRUCE = [
+    '1210..123210..12',
+    '2321012321101232',
+    '1210121210012121',
+    '0101231001231001',
+    '..123210123210..',
+    '1223211223211210',
+    '0121001212100121',
+    '1001232100123210',
+    '2123210..1232101',
+    '1232101212321012',
+    '0121012321210123',
+    '..01232100012321',
+    '1212321012123210',
+    '2321210123212101',
+    '1210012312100123',
+    '01..123201..1232',
+  ];
+  const MC_LEAF_SAKURA = [
+    '23321123321..232',
+    '3333223333212333',
+    '2332101232101232',
+    '11210..011011210',
+    '1232123212322321',
+    '2333233323332332',
+    '2332123212321232',
+    '0110..01100110..',
+    '1232123321232123',
+    '2333233332333233',
+    '1232123321232123',
+    '..01101210011012',
+    '2321233212322332',
+    '3332333323332333',
+    '2321123212321232',
+    '110..0110110..01',
+  ];
+  const MC_LEAF_ACACIA = [
+    '23321..012321..2',
+    '1232100123321012',
+    '0110123212210123',
+    '..01233210012332',
+    '232123210..12321',
+    '3332110123211101',
+    '12210..1233210..',
+    '0101232122101232',
+    '1232332101123321',
+    '2332121002332121',
+    '12210..012210010',
+    '..0123321001..23',
+    '1212332101232123',
+    '2321221012332112',
+    '1210001221210001',
+    '01..12332001..12',
+  ];
+  const MC_LEAF_PALM = [
+    '23321..123321..2',
+    '3332112333211233',
+    '1221001222100122',
+    '0110122100101221',
+    '..123321123321..',
+    '1233321223332112',
+    '2332100123321001',
+    '0110123211101232',
+    '1232333212323332',
+    '2332232102332232',
+    '12210010..122100',
+    '0101232101012321',
+    '1232332112323321',
+    '2332121012332121',
+    '12210..012210..0',
+    '0110123201101232',
+  ];
+  const darkenHex = (hex: string, factor: number): string => {
+    const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+    const r = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(0, 2), 16) * factor)));
+    const g = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(2, 4), 16) * factor)));
+    const b = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(4, 6), 16) * factor)));
+    return `rgb(${r},${g},${b})`;
+  };
+  const drawMinecraftLeaves = (
+    col: number,
+    row: number,
+    deep: string,
+    dark: string,
+    mid: string,
+    hi: string,
+    pattern: string[] = MC_LEAF_OAK,
+    coreCol?: number
+  ) => {
+    clearTile(col, row);
+    const pal: Record<string, string> = { '0': deep, '1': dark, '2': mid, '3': hi };
+    const bumpMap: Record<string, number> = { '0': 85, '1': 125, '2': 168, '3': 208 };
+    for (let y = 0; y < 16; y++) {
+      const line = pattern[y];
+      for (let x = 0; x < 16; x++) {
+        const ch = line[x];
+        if (ch !== '.' && pal[ch]) {
+          px(col, row, x, y, pal[ch], bumpMap[ch]);
+        }
+      }
     }
-  }
+    if (coreCol !== undefined) {
+      const coreDeep = darkenHex(deep, 0.56);
+      const corePal: Record<string, string> = {
+        '.': coreDeep,
+        '0': coreDeep,
+        '1': deep,
+        '2': dark,
+        '3': mid,
+      };
+      const coreBump: Record<string, number> = { '.': 55, '0': 65, '1': 88, '2': 118, '3': 142 };
+      for (let y = 0; y < 16; y++) {
+        const line = pattern[(y + 3) & 15];
+        for (let x = 0; x < 16; x++) {
+          const ch = line[(x + 5) & 15];
+          px(coreCol, 12, x, y, corePal[ch] ?? coreDeep, coreBump[ch] ?? 65);
+        }
+      }
+    }
+  };
+  const leafPattern = MC_LEAF_OAK;
+
+  // (6,0) OAK LEAVES (100% authentic Minecraft oak leaves palette)
+  drawMinecraftLeaves(6, 0, '#275c11', '#3b821a', '#55ab27', '#73cb3b', MC_LEAF_OAK, 12);
 
   // (7,0) SAND (authentic silky rippled Minecraft desert sand)
   drawPatternNoise(7, 0, ['#dbd0a1', '#e6dca9', '#cfc28f', '#eee5ba', '#c4b680'], [32, 24, 20, 16, 8], 110);
@@ -1575,15 +1738,8 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
     }
   }
 
-  // (30,1) BIRCH LEAVES
-  clearTile(30, 1);
-  const bLeafPal: Record<string, string> = { A: '#5b9c3e', B: '#82c456', C: '#3e7329' };
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      const ch = leafPattern[y][x];
-      if (ch !== '.') px(30, 1, x, y, bLeafPal[ch], ch === 'B' ? 190 : 128);
-    }
-  }
+  // (30,1) BIRCH LEAVES (authentic classic Minecraft birch leaves)
+  drawMinecraftLeaves(30, 1, '#344f1c', '#4e732a', '#709c41', '#95bf5c', MC_LEAF_OAK, 13);
 
   // (17,1) TORCH (authentic glowing pixel Minecraft torch!)
   drawMatrix(17, 1, {
@@ -2049,16 +2205,9 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
   }
 
   // === ROW 3: Forest Sleep Biome, Deep Caves, Ores & Underwater Reef ===
-  // Helper: draw colored autumn leaf cutout
+  // Helper: draw colored autumn leaf cutout using authentic Minecraft leaf cluster matrix
   const drawCutoutLeaves = (col: number, row: number, A: string, B: string, C: string) => {
-    clearTile(col, row);
-    const pal: Record<string, string> = { A, B, C };
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const ch = leafPattern[y][x];
-        if (ch !== '.') px(col, row, x, y, pal[ch], ch === 'B' ? 190 : ch === 'A' ? 135 : 85);
-      }
-    }
+    drawMinecraftLeaves(col, row, C, C, A, B, leafPattern);
   };
   // Helper: draw colored swaying flora tufts
   const drawFloraTuft = (col: number, row: number, dark: string, mid: string, light: string, seed: number) => {
@@ -2168,10 +2317,10 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
   }
   drawTintedPlanks(5, 3, ['#9e4633', '#ad523b', '#8c3b29', '#ba5d44'], '#521f16', '#cf7354', 305);
 
-  // (6,3) Yellow, (7,3) Orange, (8,3) Red Forest Sleep Leaves
-  drawCutoutLeaves(6, 3, '#d9a416', '#fae03c', '#9e700b');
-  drawCutoutLeaves(7, 3, '#d96314', '#ff9933', '#993d0b');
-  drawCutoutLeaves(8, 3, '#b8251e', '#e84c3d', '#7a1410');
+  // (6,3) Yellow, (7,3) Orange, (8,3) Red Forest Sleep Leaves (classic 4-tone Minecraft clusters)
+  drawMinecraftLeaves(6, 3, '#7d5605', '#b07f0b', '#d9a416', '#fae03c', MC_LEAF_OAK, 14);
+  drawMinecraftLeaves(7, 3, '#752e06', '#a6460b', '#d96314', '#ff9933', MC_LEAF_OAK, 15);
+  drawMinecraftLeaves(8, 3, '#5e0d0a', '#8a1712', '#b8251e', '#e84c3d', MC_LEAF_OAK, 16);
 
   // (9,3) Yellow, (10,3) Orange, (11,3) Red Forest Sleep Flora
   drawFloraTuft(9, 3, '#9e700b', '#e6b81e', '#fff066', 309);
@@ -2544,14 +2693,8 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
   // (1,8) BLUE_ICE
   fillNoise(1, 8, '#3b82f6', '#93c5fd', '#1d4ed8', 115);
   for (let i = 0; i < 14; i++) px(1, 8, (i * 2) & 15, (i + 5) & 15, '#dbeafe', 95);
-  // (2,8) SNOW_LEAVES (pure white pine cutout)
-  clearTile(2, 8);
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      if (((x * 13 + y * 29) & 3) === 0) continue;
-      px(2, 8, x, y, ((x + y) & 3) === 0 ? '#e2e8f0' : ((x * 3 + y) & 2) === 0 ? '#ffffff' : '#f1f5f9', 150);
-    }
-  }
+  // (2,8) SNOW_LEAVES (authentic frosted Minecraft pine clusters)
+  drawMinecraftLeaves(2, 8, '#8ea4bd', '#bac9db', '#e2ebf5', '#ffffff', MC_LEAF_SPRUCE, 17);
   // (3,8) CAMPFIRE (logs + vibrant layered flame)
   clearTile(3, 8);
   for (let x = 1; x < 15; x++) {
@@ -2623,14 +2766,8 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
       px(10, 8, x, y, y % 3 === 0 ? '#6e5235' : ((x + y) & 1) ? '#9a744e' : '#856241', 165);
     }
   }
-  // (11,8) PALM_LEAVES (bright tropical green cutout)
-  clearTile(11, 8);
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      if (((x * 11 + y * 23) & 3) === 0) continue;
-      px(11, 8, x, y, ((x + y) & 2) ? '#4d9e36' : '#6cc24a', 150);
-    }
-  }
+  // (11,8) PALM_LEAVES (authentic tropical Minecraft leaf clusters)
+  drawMinecraftLeaves(11, 8, '#235216', '#367824', '#4d9e36', '#6cc24a', MC_LEAF_PALM, 18);
   // (12,8) TUMBLEWEED (tangled dry golden desert twigs)
   clearTile(12, 8);
   for (let y = 4; y < 15; y++) {
@@ -2668,15 +2805,8 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
       px(16, 8, x, y, seam ? '#a86b7a' : ((x + y) & 2) ? '#eab6c2' : '#d898a8', 145);
     }
   }
-  // (17,8) SAKURA_LEAVES (lush pink cherry blossom canopy)
-  clearTile(17, 8);
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      if (((x * 17 + y * 23) & 3) === 0) continue;
-      const n = (x * 7 + y * 13) & 3;
-      px(17, 8, x, y, n === 0 ? '#fff1f5' : n === 1 ? '#fbcfe8' : n === 2 ? '#f472b6' : '#f9a8d4', 145);
-    }
-  }
+  // (17,8) SAKURA_LEAVES (authentic Minecraft cherry blossom clusters)
+  drawMinecraftLeaves(17, 8, '#dc72a7', '#f19dc5', '#fccae1', '#fff2f8', MC_LEAF_SAKURA, 19);
   // (18,8) SAKURA_GRASS (spring green turf flecked with fallen pink petals)
   fillNoise(18, 8, '#6fb84f', '#8bd468', '#52943a', 140);
   px(18, 8, 3, 4, '#fbcfe8', 120);
@@ -2839,15 +2969,8 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
     }
   }
   drawLogRings(1, 11, '#2c2519', '#7d7352', '#9e9168');
-  // (2,11) SWAMP_LEAVES cutout (rich dark boggy green with olive highlights)
-  clearTile(2, 11);
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      if (((x * 13 + y * 19) & 3) === 0) continue;
-      const n = (x * 7 + y * 11) & 3;
-      px(2, 11, x, y, n === 0 ? '#507d34' : n === 1 ? '#365923' : '#264219', 155);
-    }
-  }
+  // (2,11) SWAMP_LEAVES cutout (authentic Minecraft olive-green swamp canopy)
+  drawMinecraftLeaves(2, 11, '#243813', '#38571e', '#4f782c', '#6a993d', MC_LEAF_OAK, 20);
 
   // (3,11) SPRUCE_WOOD bark (rich dark conifer brown) & (4,11) ring top
   for (let y = 0; y < 16; y++) {
@@ -2857,15 +2980,8 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
     }
   }
   drawLogRings(4, 11, '#24160d', '#9e7045', '#c2905e');
-  // (5,11) SPRUCE_LEAVES cutout (deep cold pine needles)
-  clearTile(5, 11);
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      if (((x * 17 + y * 29) & 3) === 0) continue;
-      const n = (x * 5 + y * 9) & 3;
-      px(5, 11, x, y, n === 0 ? '#3b734b' : n === 1 ? '#255233' : '#183822', 150);
-    }
-  }
+  // (5,11) SPRUCE_LEAVES cutout (authentic Minecraft pine needle clusters)
+  drawMinecraftLeaves(5, 11, '#1a301e', '#28472e', '#386141', '#4f8059', MC_LEAF_SPRUCE, 21);
 
   // (6,11) DARK_OAK_WOOD bark (deep espresso-charcoal coarse oak bark) & (7,11) ring top
   for (let y = 0; y < 16; y++) {
@@ -2875,15 +2991,8 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
     }
   }
   drawLogRings(7, 11, '#1a110b', '#6b4930', '#8c6242');
-  // (8,11) DARK_OAK_LEAVES cutout (lush deep emerald canopy)
-  clearTile(8, 11);
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      if (((x * 19 + y * 13) & 3) === 0) continue;
-      const n = (x * 11 + y * 7) & 3;
-      px(8, 11, x, y, n === 0 ? '#3c7a2c' : n === 1 ? '#28571d' : '#1b3d13', 155);
-    }
-  }
+  // (8,11) DARK_OAK_LEAVES cutout (authentic Minecraft lush deep emerald canopy)
+  drawMinecraftLeaves(8, 11, '#16380b', '#235714', '#33781e', '#4ca12e', MC_LEAF_OAK, 22);
 
   // (9,11) ACACIA_WOOD bark (silver-ash furrowed bark) & (10,11) warm orange heartwood rings!
   for (let y = 0; y < 16; y++) {
@@ -2893,15 +3002,8 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
     }
   }
   drawLogRings(10, 11, '#69655e', '#d97336', '#eb9354');
-  // (11,11) ACACIA_LEAVES cutout (warm sunlit olive-savanna green)
-  clearTile(11, 11);
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      if (((x * 11 + y * 23) & 3) === 0) continue;
-      const n = (x * 9 + y * 5) & 3;
-      px(11, 11, x, y, n === 0 ? '#8fb83d' : n === 1 ? '#6e9428' : '#53731a', 145);
-    }
-  }
+  // (11,11) ACACIA_LEAVES cutout (authentic Minecraft warm sunlit olive-savanna canopy)
+  drawMinecraftLeaves(11, 11, '#415210', '#5f751b', '#7e9929', '#a2bf3d', MC_LEAF_ACACIA, 23);
 
   // === Row 11 (cols 12..27): 16 Architectural & Creative Building Blocks ===
   const rBuild = seededRand(1112);
@@ -3267,15 +3369,8 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
       px(2, 14, x, y, moss ? '#3e7329' : stripe ? '#4e3922' : '#6c4f31', stripe ? 120 : 142);
     }
   }
-  // (3,14) JUNGLE_LEAVES (deep lush tropical canopy green)
-  clearTile(3, 14);
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      if ((x * 13 + y * 7) % 11 === 0) continue;
-      const hi = (x * 3 + y * 5) % 4 === 0;
-      px(3, 14, x, y, hi ? '#3e912d' : (x + y) % 2 === 0 ? '#26691e' : '#1f5418', hi ? 162 : 128);
-    }
-  }
+  // (3,14) JUNGLE_LEAVES (authentic Minecraft lush tropical jungle canopy)
+  drawMinecraftLeaves(3, 14, '#1a4708', '#296b10', '#3c911a', '#59ba29', MC_LEAF_OAK, 24);
   // (4,14) JUNGLE_GRASS
   for (let y = 0; y < 16; y++) {
     for (let x = 0; x < 16; x++) {
@@ -3371,6 +3466,291 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
   drawTerra(22, '#3b6ca8', '#2c5587');
   drawTerra(23, '#d9a43b', '#ba8622');
 
+  // === Row 15: Crisp Minecraft-style Amethyst Cluster, Shard, Tools, Armor, Shield & 13 Geode Blocks ===
+  // (0,15) AMETHYST_CLUSTER — glowing crystal spikes with bright white-lavender star glints
+  clearTile(0, 15);
+  const drawSpike = (x0: number, y0: number, h: number, w: number, colDark: string, colMid: string, colBright: string) => {
+    for (let dy = 0; dy < h; dy++) {
+      const t = dy / h;
+      const half = Math.max(0, Math.round((w * (1 - t)) / 2));
+      for (let dx = -half; dx <= half; dx++) {
+        const c = dy >= h - 2 ? '#ffffff' : dx < 0 ? colDark : dx === 0 ? colBright : colMid;
+        px(0, 15, x0 + dx, y0 - dy, c, 240);
+      }
+    }
+  };
+  drawSpike(4, 15, 9, 3, '#5b21b6', '#9333ea', '#d8b4fe');
+  drawSpike(8, 15, 13, 4, '#6b21a8', '#a855f7', '#f3e8ff');
+  drawSpike(12, 15, 8, 3, '#4c1d95', '#7e22ce', '#c084fc');
+  // Sparkling 4-point star flecks around crystal tips
+  px(0, 15, 3, 4, '#ffffff', 255);
+  px(0, 15, 12, 5, '#fdf4ff', 255);
+  px(0, 15, 8, 1, '#ffffff', 255);
+  px(0, 15, 7, 2, '#e9d5ff', 255);
+  px(0, 15, 9, 2, '#e9d5ff', 255);
+
+  // (1,15) amethyst_shard
+  clearTile(1, 15);
+  for (let i = 0; i < 10; i++) {
+    const cx = 4 + Math.round(i * 0.7);
+    const cy = 12 - i;
+    px(1, 15, cx, cy, '#a855f7', 235);
+    px(1, 15, cx + 1, cy, i > 6 ? '#ffffff' : '#d8b4fe', 245);
+    if (i > 1 && i < 8) px(1, 15, cx - 1, cy + 1, '#6b21a8', 225);
+  }
+  px(1, 15, 12, 2, '#ffffff', 255);
+
+  // (2,15) amethyst_sword
+  clearTile(2, 15);
+  for (let i = 0; i < 9; i++) {
+    px(2, 15, 6 + i, 9 - i, i > 6 ? '#f5d0fe' : '#a855f7', 240);
+    px(2, 15, 7 + i, 10 - i, '#6b21a8', 225);
+  }
+  for (let i = -2; i <= 2; i++) px(2, 15, 6 + i, 10 + i, '#4c1d95', 220);
+  px(2, 15, 4, 12, '#78350f', 190);
+  px(2, 15, 3, 13, '#92400e', 190);
+  px(2, 15, 14, 1, '#ffffff', 255);
+
+  // (3,15) amethyst_pickaxe
+  clearTile(3, 15);
+  for (let i = 0; i < 9; i++) px(3, 15, 3 + i, 12 - i, '#92400e', 190);
+  for (let i = 0; i < 8; i++) {
+    px(3, 15, 6 + i, 2 + Math.floor(i * 0.4), i % 2 === 0 ? '#d8b4fe' : '#a855f7', 240);
+    px(3, 15, 12 - Math.floor(i * 0.3), 3 + i, '#7e22ce', 235);
+  }
+  px(3, 15, 12, 3, '#ffffff', 255);
+
+  // (4,15) amethyst_axe
+  clearTile(4, 15);
+  for (let i = 0; i < 10; i++) px(4, 15, 4 + i, 13 - i, '#92400e', 190);
+  for (let y = 2; y <= 7; y++) {
+    for (let x = 7; x <= 12; x++) {
+      if (x + y >= 11 && x + y <= 17) px(4, 15, x, y, x > 10 ? '#f3e8ff' : '#9333ea', 235);
+    }
+  }
+  px(4, 15, 12, 3, '#ffffff', 250);
+
+  // (5,15) amethyst_shovel
+  clearTile(5, 15);
+  for (let i = 0; i < 9; i++) px(5, 15, 3 + i, 13 - i, '#92400e', 190);
+  for (let y = 2; y <= 6; y++) {
+    for (let x = 9; x <= 13; x++) px(5, 15, x, y, x + y <= 16 ? '#d8b4fe' : '#7e22ce', 235);
+  }
+  px(5, 15, 12, 2, '#ffffff', 255);
+
+  // (6,15) amethyst_helmet, (7,15) amethyst_chestplate, (8,15) amethyst_leggings, (9,15) amethyst_boots, (10,15) amethyst_shield
+  clearTile(6, 15);
+  for (let y = 4; y <= 11; y++) {
+    for (let x = 3; x <= 12; x++) {
+      if (y === 4 && (x === 3 || x === 12)) continue;
+      if (y >= 8 && x >= 6 && x <= 9) continue;
+      px(6, 15, x, y, y <= 6 ? '#c084fc' : x <= 4 || x >= 11 ? '#581c87' : '#9333ea', 230);
+    }
+  }
+  px(6, 15, 6, 5, '#ffffff', 250);
+
+  clearTile(7, 15);
+  for (let y = 2; y <= 13; y++) {
+    for (let x = 2; x <= 13; x++) {
+      if (y <= 4 && x >= 6 && x <= 9) continue;
+      if (y >= 7 && (x <= 3 || x >= 12)) continue;
+      px(7, 15, x, y, y <= 5 ? '#d8b4fe' : x % 5 === 0 ? '#6b21a8' : '#9333ea', 235);
+    }
+  }
+  px(7, 15, 8, 7, '#f5d0fe', 250);
+
+  clearTile(8, 15);
+  for (let y = 2; y <= 14; y++) {
+    for (let x = 3; x <= 12; x++) {
+      if (y >= 7 && x >= 7 && x <= 8) continue;
+      px(8, 15, x, y, y <= 4 ? '#c084fc' : '#7e22ce', 230);
+    }
+  }
+
+  clearTile(9, 15);
+  for (let y = 6; y <= 14; y++) {
+    for (let x = 2; x <= 6; x++) px(9, 15, x, y, y >= 12 ? '#581c87' : '#a855f7', 230);
+    for (let x = 9; x <= 13; x++) px(9, 15, x, y, y >= 12 ? '#581c87' : '#a855f7', 230);
+  }
+  px(9, 15, 4, 7, '#f3e8ff', 245);
+  px(9, 15, 11, 7, '#f3e8ff', 245);
+
+  clearTile(10, 15);
+  for (let y = 2; y <= 14; y++) {
+    const pad = y >= 11 ? y - 10 : 2;
+    for (let x = pad; x <= 15 - pad; x++) {
+      const border = x === pad || x === 15 - pad || y === 2;
+      px(10, 15, x, y, border ? '#e9d5ff' : Math.abs(x - 7.5) < 1.5 ? '#c084fc' : '#6b21a8', border ? 245 : 230);
+    }
+  }
+  px(10, 15, 8, 6, '#ffffff', 255);
+
+  // (11,15) BUDDING_AMETHYST (block with sparkling white-purple cross nodes)
+  drawPatternNoise(11, 15, ['#581c87', '#7e22ce', '#a855f7', '#4c1d95', '#d8b4fe'], [26, 26, 22, 16, 10], 1511, 20);
+  for (const [sx, sy] of [[4, 4], [11, 5], [7, 11], [12, 12]]) {
+    px(11, 15, sx, sy, '#ffffff', 255);
+    px(11, 15, sx - 1, sy, '#e9d5ff', 245);
+    px(11, 15, sx + 1, sy, '#e9d5ff', 245);
+    px(11, 15, sx, sy - 1, '#e9d5ff', 245);
+    px(11, 15, sx, sy + 1, '#e9d5ff', 245);
+  }
+  // (12,15) AMETHYST_BRICKS
+  drawBrickPattern(12, 15, ['#7e22ce', '#9333ea', '#a855f7', '#6b21a8'], '#3b0764', '#d8b4fe', false);
+  // (13,15) AMETHYST_PILLAR
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const cap = y <= 1 || y >= 14;
+      const flute = x % 4 === 0;
+      px(13, 15, x, y, cap ? '#d8b4fe' : flute ? '#581c87' : '#9333ea', cap ? 210 : 185);
+    }
+  }
+  // (14,15) AMETHYST_LAMP (glowing radiant core)
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const edge = x === 0 || x === 15 || y === 0 || y === 15;
+      const dist = Math.hypot(x - 7.5, y - 7.5);
+      px(14, 15, x, y, edge ? '#3b0764' : dist < 3.5 ? '#ffffff' : dist < 6 ? '#f0abfc' : '#a855f7', edge ? 190 : 255);
+    }
+  }
+  // (15,15) AMETHYST_LANTERN (cutout hanging crystal lantern)
+  clearTile(15, 15);
+  for (let x = 5; x <= 10; x++) {
+    px(15, 15, x, 3, '#334155', 190);
+    px(15, 15, x, 13, '#334155', 190);
+  }
+  px(15, 15, 7, 1, '#64748b', 190);
+  px(15, 15, 8, 2, '#64748b', 190);
+  for (let y = 4; y <= 12; y++) {
+    for (let x = 4; x <= 11; x++) {
+      const rim = x === 4 || x === 11;
+      px(15, 15, x, y, rim ? '#1e293b' : y >= 7 && y <= 9 && x >= 6 && x <= 9 ? '#ffffff' : '#c084fc', rim ? 190 : 255);
+    }
+  }
+  // (16,15) AMETHYST_GLASS (tinted crystal window with shine streaks)
+  clearTile(16, 15);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const frame = x === 0 || x === 15 || y === 0 || y === 15;
+      const shine = x + y === 7 || x + y === 8 || x + y === 21;
+      if (frame) px(16, 15, x, y, '#7e22ce', 210);
+      else if (shine) px(16, 15, x, y, '#f5d0fe', 200);
+      else px(16, 15, x, y, '#a855f7', 120);
+    }
+  }
+  // (17,15) AMETHYST_STAIRS, (18,15) AMETHYST_SLAB, (19,15) AMETHYST_WALL, (20,15) AMETHYST_TABLE, (21,15) AMETHYST_CHAIR, (22,15) AMETHYST_PEDESTAL, (23,15) AMETHYST_CHANDELIER
+  drawPatternNoise(17, 15, ['#6b21a8', '#9333ea', '#a855f7', '#d8b4fe'], [30, 30, 22, 18], 1517, 18);
+  drawPatternNoise(18, 15, ['#7e22ce', '#a855f7', '#c084fc', '#581c87'], [30, 30, 22, 18], 1518, 18);
+  drawBrickPattern(19, 15, ['#6b21a8', '#7e22ce', '#9333ea'], '#3b0764', '#c084fc', false);
+  drawPatternNoise(20, 15, ['#581c87', '#7e22ce', '#a855f7', '#e9d5ff'], [25, 30, 25, 20], 1520, 18);
+  drawPatternNoise(21, 15, ['#6b21a8', '#9333ea', '#c084fc'], [35, 35, 30], 1521, 18);
+  drawPatternNoise(22, 15, ['#4c1d95', '#7e22ce', '#d8b4fe'], [30, 35, 35], 1522, 20);
+  // (23,15) AMETHYST_CHANDELIER (cutout sparkling hanging arms)
+  clearTile(23, 15);
+  for (let y = 0; y <= 10; y++) px(23, 15, 7, y, '#94a3b8', 200);
+  for (let x = 2; x <= 13; x++) px(23, 15, x, 7, '#a855f7', 230);
+  for (const cx of [2, 7, 13]) {
+    px(23, 15, cx, 5, '#ffffff', 255);
+    px(23, 15, cx, 6, '#f0abfc', 255);
+    px(23, 15, cx, 8, '#d8b4fe', 250);
+  }
+  px(23, 15, 7, 11, '#ffffff', 255);
+  px(23, 15, 6, 10, '#e9d5ff', 250);
+  px(23, 15, 8, 10, '#e9d5ff', 250);
+
+  // (24,15) BELL — golden bronze sanctuary bell with dark beam bar
+  clearTile(24, 15);
+  for (let x = 2; x <= 13; x++) {
+    px(24, 15, x, 1, '#5c3a21', 255);
+    px(24, 15, x, 2, '#784e2e', 255);
+  }
+  for (let x = 6; x <= 9; x++) px(24, 15, x, 3, '#3b2414', 255);
+  for (let y = 4; y <= 11; y++) {
+    const spread = y >= 10 ? 5 : y >= 7 ? 4 : 3;
+    for (let x = 8 - spread; x <= 7 + spread; x++) {
+      const edge = x === 8 - spread || x === 7 + spread;
+      const hi = x === 8 - spread + 1;
+      px(24, 15, x, y, edge ? '#854d0e' : hi ? '#fef08a' : y === 11 ? '#ca8a04' : '#eab308', 255);
+    }
+  }
+  px(24, 15, 7, 12, '#92400e', 255);
+  px(24, 15, 8, 12, '#78350f', 255);
+  px(24, 15, 7, 13, '#fef08a', 255);
+  px(24, 15, 8, 13, '#eab308', 255);
+
+  // (25,15) SCULK_SOIL — deep dark vibration-sensitive soil with glowing cyan veins
+  drawPatternNoise(25, 15, ['#06131a', '#0a2029', '#0d2c36', '#040d12'], [34, 30, 22, 14], 1525, 18);
+  const sculkVeins: [number, number][] = [
+    [2, 2], [3, 2], [3, 3], [6, 5], [7, 5], [7, 6], [8, 6],
+    [12, 3], [13, 3], [12, 4], [4, 11], [5, 11], [5, 12], [10, 12], [11, 11], [11, 10],
+  ];
+  for (const [vx, vy] of sculkVeins) {
+    px(25, 15, vx, vy, (vx + vy) % 2 === 0 ? '#22d3ee' : '#0891b2', 255);
+  }
+  px(25, 15, 7, 5, '#a5f3fc', 255);
+  px(25, 15, 11, 11, '#a5f3fc', 255);
+
+  // (26,15) SCULK_STONE — reinforced deep dark slate with subtle teal fractures
+  drawBrickPattern(26, 15, ['#0f252e', '#13313d', '#0b1c24'], '#050d12', '#155e75', false);
+  px(26, 15, 3, 4, '#22d3ee', 255);
+  px(26, 15, 12, 9, '#06b6d4', 255);
+  px(26, 15, 6, 13, '#22d3ee', 255);
+
+  // (27,15) SCULK_LANTERN — glowing cyan-soul sanctuary lantern block
+  drawPatternNoise(27, 15, ['#083344', '#0e7490', '#22d3ee', '#cffafe'], [18, 28, 34, 20], 1527, 22);
+  for (let i = 0; i < 16; i++) {
+    px(27, 15, i, 0, '#0f172a', 255);
+    px(27, 15, i, 15, '#0f172a', 255);
+    px(27, 15, 0, i, '#0f172a', 255);
+    px(27, 15, 15, i, '#0f172a', 255);
+  }
+  for (let y = 5; y <= 10; y++) {
+    for (let x = 5; x <= 10; x++) {
+      px(27, 15, x, y, y >= 6 && y <= 9 && x >= 6 && x <= 9 ? '#ecfeff' : '#67e8f9', 255);
+    }
+  }
+
+  // (28,15) starfruit — luminous golden-cyan 5-point Starfruit ("Quả Tinh Quang")
+  clearTile(28, 15);
+  const starGrid = [
+    '.......G........',
+    '......GLG.......',
+    '......YWY.......',
+    '.....YWLLY......',
+    '....YWLWWLY.....',
+    '.YYYYLWWWLJYYY..',
+    '..OYYWWCWWJYO...',
+    '...OYWCCWJYOO...',
+    '....YWCWWJYO....',
+    '...OYWLLWJYOO...',
+    '...OYYJJJYYOO...',
+    '..OOY....JYYOO..',
+    '..OO......YYOO..',
+    '...O.......OO...',
+    '................',
+    '................',
+  ];
+  const starPal: Record<string, string> = {
+    G: '#14532d',
+    L: '#fde047',
+    W: '#fefce8',
+    Y: '#facc15',
+    J: '#eab308',
+    O: '#a16207',
+    C: '#67e8f9',
+  };
+  for (let y = 0; y < 16; y++) {
+    const rowStr = starGrid[y] ?? '';
+    for (let x = 0; x < 16; x++) {
+      const ch = rowStr[x];
+      if (ch && starPal[ch]) px(28, 15, x, y, starPal[ch], 255);
+    }
+  }
+  // Twinkling white/cyan glint pixels
+  px(28, 15, 7, 6, '#ffffff', 255);
+  px(28, 15, 8, 7, '#a5f3fc', 255);
+  px(28, 15, 2, 4, '#cffafe', 220);
+  px(28, 15, 13, 4, '#fef08a', 230);
+
   // Build individual crisp data URLs for UI icons (used for isometric 3D block SVG faces & crisp pixel sprites)
   const tileDataURLs = new Map<string, string>();
   const scratch = document.createElement('canvas');
@@ -3405,6 +3785,7 @@ export function createProceduralAtlas(maxAnisotropy = 4): ProceduralAtlasResult 
   for (const cp of ALL_CARPET_COLORS) if (cp.id !== 248) extractTile(cp.col, cp.row);
   for (const d of DYE_COLORS) extractTile(d.col, d.row);
   for (let col = 0; col <= 23; col++) extractTile(col, 14);
+  for (let col = 0; col <= 28; col++) extractTile(col, 15);
 
   const colorTexture = new THREE.CanvasTexture(canvas);
   colorTexture.magFilter = THREE.NearestFilter;

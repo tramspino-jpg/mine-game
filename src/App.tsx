@@ -132,6 +132,14 @@ export default function App() {
       {gameState === 'title' && (
         <TitleScreen
           onStart={() => engineRef.current?.startGame()}
+          onStartNew={() => {
+            engineRef.current?.startNewRandomWorld();
+            setWorldSlots(engineRef.current?.getWorldSlots() ?? []);
+          }}
+          onClearAllSaves={() => {
+            engineRef.current?.clearAllSavedWorlds();
+            setWorldSlots([]);
+          }}
           worldSlots={worldSlots}
           onCreateWorld={(name, seed, mode) => {
             engineRef.current?.createAndStartWorld(name, seed, mode);
@@ -224,8 +232,8 @@ export default function App() {
           onMove={(dx, dy) => engineRef.current?.setMobileMove(dx, dy)}
           onLook={(dx, dy) => engineRef.current?.addLookDelta(dx, dy)}
           onJump={(held) => engineRef.current?.setMobileJump(held)}
-          onMine={(held) => engineRef.current?.setMobileMine(held)}
-          onUse={() => engineRef.current?.triggerMobileUse()}
+          onTouchMine={(held, x, y) => engineRef.current?.setMobileTouchMine(held, x, y)}
+          onTouchUse={(x, y) => engineRef.current?.triggerMobileTouchUse(x, y)}
         />
       )}
 
@@ -233,7 +241,7 @@ export default function App() {
         <TradeModal
           hud={hud}
           atlasUrl={atlasUrl}
-          onTrade={(id) => engineRef.current?.trade(id)}
+          onTrade={(id, repeat) => engineRef.current?.trade(id, repeat)}
           onClose={() => engineRef.current?.resumeGame()}
         />
       )}

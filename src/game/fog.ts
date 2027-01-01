@@ -121,6 +121,15 @@ export const BIOME_FOG_PROFILES: Record<BiomeType, BiomeFogProfile> = {
     baseDensity: 0.0145,
     baseMistOpacity: 0.22,
   },
+  deep_dark: {
+    fogHex: 0x0b1f29,
+    skyHex: 0x07151c,
+    hemiSkyHex: 0x164e63,
+    hemiGroundHex: 0x061015,
+    mistHex: 0x134e5e,
+    baseDensity: 0.0225,
+    baseMistOpacity: 0.36,
+  },
 };
 
 export interface DynamicFogInput {
@@ -322,9 +331,10 @@ export function computeDynamicFogTarget(input: DynamicFogInput): DynamicFogTarge
     nightWeight * 0.06;
   mistOpacity = clamp01(mistOpacity);
 
-  let sunColorHex = 0xfff0d1;
-  if (dawnBlend > 0.15) sunColorHex = lerpHex(sunColorHex, 0xffbe88, dawnBlend * 0.78);
-  if (duskBlend > 0.15) sunColorHex = lerpHex(sunColorHex, 0xff9354, duskBlend * 0.85);
+  // Golden yellow real-world sunlight (warm amber dawn -> crisp golden morning -> sunny yellow day -> deep orange dusk)
+  let sunColorHex = 0xffe48a;
+  if (dawnBlend > 0.08) sunColorHex = lerpHex(sunColorHex, 0xffbe55, dawnBlend * 0.85);
+  if (duskBlend > 0.08) sunColorHex = lerpHex(sunColorHex, 0xff9442, duskBlend * 0.88);
   if (nightWeight > 0.4) sunColorHex = lerpHex(sunColorHex, 0x9ab8ff, (nightWeight - 0.4) / 0.6);
 
   const baseNightSun = 0.14 * nightBrightness;
@@ -335,13 +345,13 @@ export function computeDynamicFogTarget(input: DynamicFogInput): DynamicFogTarge
     skyHex = lerpHex(skyHex, 0x02040a, darkMix * 0.75);
     hemiSkyHex = lerpHex(hemiSkyHex, 0x162238, darkMix * 0.7);
   }
-  let baseSunIntensity = lerp(baseNightSun, 1.06, dayFactor);
-  let baseHemiIntensity = lerp(baseNightHemi, 0.42, dayFactor);
+  let baseSunIntensity = lerp(baseNightSun, 1.12, dayFactor);
+  let baseHemiIntensity = lerp(baseNightHemi, 0.36, dayFactor);
   if (biome === 'jungle') {
-    baseSunIntensity *= 0.78;
+    baseSunIntensity *= 0.82;
     baseHemiIntensity *= 0.88;
   } else if (biome === 'spruce_forest') {
-    baseSunIntensity *= 0.9;
+    baseSunIntensity *= 0.92;
   }
 
   // Weather modulation: Rain, Thunderstorm, Snow Blizzard, or Desert Sandstorm

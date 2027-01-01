@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArmorSlotKey, isArmorItem, isShieldItem } from '../game/armor';
 import { canCraftRecipe, getItemCount } from '../game/crafting';
 import { getDurabilityColor, getDurabilityRatio } from '../game/durability';
-import { ALL_RECIPES, RECIPE_CATEGORIES, RecipeCategory, TOTAL_RECIPE_COUNT } from '../game/recipes5000';
+import { ALL_RECIPES, getSuggestedRecipes, RECIPE_CATEGORIES, RecipeCategory, TOTAL_RECIPE_COUNT } from '../game/recipes5000';
 import { sortInventoryEntries } from '../game/settings';
 import { HUDState, ITEM_MAP, ItemId, ITEMS } from '../game/types';
 import { PlayerPaperDoll } from './PlayerPaperDoll';
@@ -91,6 +91,11 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages - 1);
   const visible = filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+
+  const suggestions = useMemo(
+    () => getSuggestedRecipes(hud.inventory, 5, 5),
+    [hud.inventory]
+  );
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/55 p-3 sm:p-4">
@@ -302,6 +307,70 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                 );
               })()}
 
+              {/* Bảng Gợi Ý Công Thức — Smart suggestions from inventory */}
+              {(suggestions.readyNow.length > 0 || suggestions.almostReady.length > 0) && (
+                <div className="rounded-lg bg-[#16231d] border border-fuchsia-400/30 p-2 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold">
+                    <span className="text-fuchsia-200">
+                      Gợi ý công thức {suggestions.readyNow.length > 0 ? '· Chế được ngay' : '· Khởi đầu sinh tồn'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategory('Thạch Anh Tím');
+                        setPage(0);
+                      }}
+                      className="text-[10px] text-fuchsia-300 hover:text-white underline cursor-pointer"
+                    >
+                      Xem Thạch Anh Tím
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    {suggestions.readyNow.map((sr) => {
+                      const out = ITEM_MAP.get(sr.outputId);
+                      if (!out) return null;
+                      return (
+                        <button
+                          key={`sug_ok_${sr.id}`}
+                          type="button"
+                          onClick={() => onCraft(sr.id)}
+                          title={`Bấm để chế ${sr.name}`}
+                          className="flex items-center gap-1.5 px-2 py-1 rounded bg-emerald-900/55 hover:bg-emerald-800/70 border border-lime-400/45 shrink-0 cursor-pointer"
+                        >
+                          <SpriteIcon atlasUrl={atlasUrl} col={out.sprite[0]} row={out.sprite[1]} size={18} itemId={out.id} />
+                          <span className="text-[11px] font-medium text-white max-w-[115px] truncate">{sr.name}</span>
+                          <span className="text-[10px] font-bold text-lime-300">Chế</span>
+                        </button>
+                      );
+                    })}
+                    {suggestions.almostReady.map(({ recipe: sr, missingLabel }) => {
+                      const out = ITEM_MAP.get(sr.outputId);
+                      if (!out) return null;
+                      return (
+                        <button
+                          key={`sug_al_${sr.id}`}
+                          type="button"
+                          onClick={() => {
+                            setQuery(sr.name);
+                            setCategory('Tất cả');
+                            setOnlyCraftable(false);
+                            setPage(0);
+                          }}
+                          title={`${sr.name} — ${missingLabel}`}
+                          className="flex items-center gap-1.5 px-2 py-1 rounded bg-[#101915] hover:bg-[#192822] border border-white/12 shrink-0 cursor-pointer text-left"
+                        >
+                          <SpriteIcon atlasUrl={atlasUrl} col={out.sprite[0]} row={out.sprite[1]} size={18} itemId={out.id} />
+                          <div className="flex flex-col leading-tight max-w-[125px]">
+                            <span className="text-[10px] font-medium text-slate-100 truncate">{sr.name}</span>
+                            <span className="text-[9px] text-amber-300/90 truncate">{missingLabel}</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2 content-start">
                 {visible.length === 0 ? (
                   <p className="col-span-full text-sm text-slate-400 py-10 text-center">
@@ -324,7 +393,10 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                           <SpriteIcon atlasUrl={atlasUrl} col={out.sprite[0]} row={out.sprite[1]} size={32} itemId={out.id} />
                           <div className="min-w-0">
                             <div className="text-xs font-semibold text-white truncate">
-                              {recipe.name} <span className="font-mono-num text-lime-300">×{recipe.outputCount}</span>
+                              {recipe.name}{' '}
+                              {!recipe.name.includes('×') && (
+                                <span className="font-mono-num text-lime-300">×{recipe.outputCount}</span>
+                              )}
                             </div>
                             <div className="text-[11px] text-slate-300 truncate">
                               {recipe.ingredients

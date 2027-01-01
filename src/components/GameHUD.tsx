@@ -38,10 +38,11 @@ const BIOME_LABELS: Record<BiomeType, { name: string; color: string }> = {
   sakura_glade: { name: 'Thung Lũng Anh Đào', color: '#f9a8d4' },
   jungle: { name: 'Rừng Rậm Nhiệt Đới', color: '#4ade80' },
   spruce_forest: { name: 'Rừng Vân Sam', color: '#5eead4' },
+  deep_dark: { name: 'Vùng Bóng Tối Sâu', color: '#22d3ee' },
 };
 
 const ArmorIcon: React.FC<{ level: 'full' | 'half' | 'empty' }> = ({ level }) => (
-  <svg viewBox="0 0 18 18" className="w-3.5 h-3.5 sm:w-4 sm:h-4 pixelated" aria-hidden="true">
+  <svg viewBox="0 0 18 18" className="w-5 h-5 sm:w-[23px] sm:h-[23px] pixelated drop-shadow-[0_1px_1px_rgba(0,0,0,0.85)]" aria-hidden="true">
     <path
       d="M4 2h3l2 2 2-2h3v2l2 2-2 3-1-1v7H5V8L4 9 2 6l2-2V2z"
       fill="#0d110e"
@@ -57,34 +58,39 @@ const ArmorIcon: React.FC<{ level: 'full' | 'half' | 'empty' }> = ({ level }) =>
   </svg>
 );
 
-const HeartIcon: React.FC<{ filled: boolean }> = ({ filled }) => (
-  <svg viewBox="0 0 18 18" className="w-4 h-4 sm:w-[18px] sm:h-[18px] pixelated" aria-hidden="true">
+const HeartIcon: React.FC<{ level: 'full' | 'half' | 'empty' }> = ({ level }) => (
+  <svg viewBox="0 0 18 18" className="w-[17px] h-[17px] sm:w-[29px] sm:h-[29px] pixelated drop-shadow-[0_2px_2px_rgba(0,0,0,0.92)]" aria-hidden="true">
     <path
       d="M4 2h3v1h1v1h2V3h1V2h3v1h1v1h1v4h-1v2h-1v1h-1v1h-1v1h-1v1H8v-1H7v-1H6v-1H5v-1H4V8H3V4h1V2z"
       fill="#0d110e"
     />
     <path
       d="M4 3h3v1h1v1h2V4h1V3h3v1h1v4h-1v2h-1v1h-1v1h-1v1H8v-1H7v-1H6v-1H5V8H4V3z"
-      fill={filled ? '#ef4444' : '#262b28'}
+      fill={level === 'empty' ? '#262b28' : '#ef4444'}
     />
-    {filled && <rect x="5" y="4" width="2" height="2" fill="#fca5a5" />}
+    {level === 'half' && (
+      <path d="M9 5h1V4h1V3h3v1h1v4h-1v2h-1v1h-1v1h-1v1H9V5z" fill="#262b28" />
+    )}
+    {level !== 'empty' && <rect x="5" y="4" width="2" height="2" fill="#fca5a5" />}
+    {level === 'full' && <rect x="11" y="9" width="2" height="2" fill="#b91c1c" opacity="0.55" />}
   </svg>
 );
 
 const DrumstickIcon: React.FC<{ filled: boolean }> = ({ filled }) => (
-  <svg viewBox="0 0 18 18" className="w-4 h-4 pixelated" aria-hidden="true">
+  <svg viewBox="0 0 18 18" className="w-[17px] h-[17px] sm:w-[29px] sm:h-[29px] pixelated drop-shadow-[0_2px_2px_rgba(0,0,0,0.92)]" aria-hidden="true">
     <path d="M9 2h5v2h2v5h-2v2h-2v1H9v1H7v2H5v1H2v-3h1v-2h2V9h1V7h1V4h2V2z" fill="#0d110e" />
     <path
       d="M9 3h5v2h1v4h-2v2h-2v1H9v1H7v2H5v-1H3v-2h2v-2h1V8h1V5h2V3z"
       fill={filled ? '#b45309' : '#262b28'}
     />
     {filled && <rect x="10" y="4" width="3" height="4" fill="#ea580c" />}
+    {filled && <rect x="11" y="4" width="1.5" height="2" fill="#fdba74" />}
     {filled && <rect x="4" y="13" width="2" height="2" fill="#f5ead6" />}
   </svg>
 );
 
 const BubbleIcon: React.FC<{ state: 'full' | 'pop' | 'empty' }> = ({ state }) => (
-  <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 sm:w-4 sm:h-4 pixelated" aria-hidden="true">
+  <svg viewBox="0 0 16 16" className="w-5 h-5 sm:w-[22px] sm:h-[22px] pixelated drop-shadow-[0_1px_1px_rgba(0,0,0,0.85)]" aria-hidden="true">
     {state === 'full' && (
       <>
         <circle cx="8" cy="8" r="6" fill="#0ea5e9" fillOpacity="0.45" stroke="#bae6fd" strokeWidth="1.6" />
@@ -414,7 +420,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         >
           <div className="rounded-lg bg-[#120d16]/88 border-2 border-white/20 px-3 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.7)]">
             <div className="flex items-center justify-between text-xs font-bold mb-1">
-              <span className={hud.activeBoss.type === 'elder_guardian' ? 'text-teal-300' : 'text-orange-300'}>
+              <span
+                className={
+                  hud.activeBoss.type === 'sculk_warden'
+                    ? 'text-cyan-300'
+                    : hud.activeBoss.type === 'elder_guardian'
+                      ? 'text-teal-300'
+                      : 'text-orange-300'
+                }
+              >
                 {hud.activeBoss.name}
               </span>
               <span className="font-mono-num text-white/90">
@@ -424,9 +438,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <div className="w-full h-2.5 rounded-full bg-black/75 overflow-hidden border border-white/10">
               <div
                 className={`h-full transition-[width] duration-150 ${
-                  hud.activeBoss.type === 'elder_guardian'
-                    ? 'bg-gradient-to-r from-teal-500 via-cyan-400 to-emerald-300'
-                    : 'bg-gradient-to-r from-red-600 via-orange-500 to-amber-300'
+                  hud.activeBoss.type === 'sculk_warden'
+                    ? 'bg-gradient-to-r from-slate-900 via-cyan-500 to-teal-200'
+                    : hud.activeBoss.type === 'elder_guardian'
+                      ? 'bg-gradient-to-r from-teal-500 via-cyan-400 to-emerald-300'
+                      : 'bg-gradient-to-r from-red-600 via-orange-500 to-amber-300'
                 }`}
                 style={{
                   width: `${Math.max(0, Math.min(100, (hud.activeBoss.hp / hud.activeBoss.maxHp) * 100))}%`,
@@ -526,7 +542,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
         {/* Classic Minecraft Vitals Dock directly ABOVE the center Hotbar (hidden in Creative) */}
         {hud.gameMode !== 'creative' && (
-        <div className="flex items-end justify-between w-full max-w-[360px] sm:max-w-[492px] px-1 gap-2">
+        <div className="flex items-end justify-between w-full max-w-[360px] sm:max-w-[630px] px-1 gap-2 sm:gap-3">
           <div className="flex flex-col gap-0.5">
             {hud.armorPoints > 0 && (
               <div className="flex items-center gap-[1px] sm:gap-0.5" aria-label={`Giáp ${hud.armorPoints} trên 20`}>
@@ -538,9 +554,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
             )}
             <div className="flex items-center gap-[1px] sm:gap-0.5" aria-label={`Sinh lực ${hud.hp} trên ${hud.maxHp}`}>
-              {Array.from({ length: hud.maxHp }).map((_, i) => (
-                <HeartIcon key={i} filled={i < hud.hp} />
-              ))}
+              {Array.from({ length: hud.maxHp }).map((_, i) => {
+                const rem = hud.hp - i;
+                const level = rem >= 0.75 ? 'full' : rem >= 0.25 ? 'half' : 'empty';
+                return <HeartIcon key={i} level={level} />;
+              })}
             </div>
           </div>
           <div className="flex flex-col items-end gap-0.5">

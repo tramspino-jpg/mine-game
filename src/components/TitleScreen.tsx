@@ -4,6 +4,8 @@ import { GraphicsQuality } from '../game/types';
 
 interface TitleScreenProps {
   onStart: () => void;
+  onStartNew?: () => void;
+  onClearAllSaves?: () => void;
   worldSlots: WorldSlotMeta[];
   onCreateWorld: (name: string, seed: number, mode: GameMode) => void;
   onLoadWorld: (worldId: string) => void;
@@ -22,6 +24,8 @@ const NIGHT_PRESETS = [
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   onStart,
+  onStartNew,
+  onClearAllSaves,
   worldSlots,
   onCreateWorld,
   onLoadWorld,
@@ -40,6 +44,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     onCreateWorld(newName, parseSeedInput(newSeed), newMode);
+  };
+
+  const handleStartFresh = () => {
+    if (onStartNew) {
+      onStartNew();
+    } else {
+      onStart();
+    }
   };
 
   return (
@@ -103,11 +115,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <button
             type="button"
             data-start="true"
-            onClick={onStart}
-            className="px-7 py-3.5 rounded-lg bg-[#4d9e3d] hover:bg-[#5cb849] active:translate-y-px text-white font-display font-bold text-lg tracking-wide border-b-4 border-[#2c6621] shadow-[0_12px_30px_rgba(0,0,0,0.5)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-lime-300"
+            onClick={handleStartFresh}
+            className="px-6 py-3.5 rounded-lg bg-[#4d9e3d] hover:bg-[#5cb849] active:translate-y-px text-white font-display font-bold text-base md:text-lg tracking-wide border-b-4 border-[#2c6621] shadow-[0_12px_30px_rgba(0,0,0,0.5)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-lime-300 flex flex-col items-center leading-tight"
           >
-            {worldSlots.length > 0 ? 'Tiếp Tục Chơi' : 'Bắt Đầu Sinh Tồn'}
+            <span>Bắt Đầu Sinh Tồn Mới</span>
+            <span className="text-[11px] font-normal text-lime-100 opacity-90">Trắng túi · Spawn ngẫu nhiên</span>
           </button>
+
+          {worldSlots.length > 0 && (
+            <button
+              type="button"
+              onClick={onStart}
+              className="px-5 py-3.5 rounded-lg bg-[#193222] hover:bg-[#23422e] active:translate-y-px text-emerald-200 font-display font-bold text-sm tracking-wide border border-emerald-400/40 shadow-[0_8px_20px_rgba(0,0,0,0.4)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-300"
+            >
+              Tiếp Tục Thế Giới Cũ
+            </button>
+          )}
 
           <button
             type="button"
@@ -190,8 +213,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
             {worldSlots.length > 0 && (
               <div className="flex flex-col gap-1.5">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Các thế giới đã lưu
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Các thế giới đã lưu
+                  </span>
+                  {onClearAllSaves && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm('Xóa toàn bộ các thế giới đã lưu và làm mới dữ liệu?')) {
+                          onClearAllSaves();
+                        }
+                      }}
+                      className="text-[10px] text-red-300 hover:text-red-200 underline cursor-pointer"
+                    >
+                      Xóa tất cả
+                    </button>
+                  )}
                 </div>
                 {worldSlots.map((slot) => (
                   <div

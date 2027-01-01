@@ -373,8 +373,9 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             type="button"
             onClick={onNewWorld}
             className="py-2 rounded-lg bg-[#2e1e1c] hover:bg-[#3d2825] border border-red-400/25 text-xs font-semibold text-red-200 cursor-pointer"
+            title="Tạo thế giới ngẫu nhiên mới, làm trống túi đồ hoàn toàn"
           >
-            Thế Giới Mới
+            Thế Giới Mới (Trắng Túi)
           </button>
           <button
             type="button"

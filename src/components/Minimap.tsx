@@ -27,6 +27,7 @@ const BIOME_COLORS: Record<BiomeType, string> = {
   sakura_glade: '#f4a2c8',
   jungle: '#2a7531',
   spruce_forest: '#3b6b59',
+  deep_dark: '#0f3d47',
 };
 
 function getCardinalArrow(dx: number, dz: number): string {

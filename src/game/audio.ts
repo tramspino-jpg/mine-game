@@ -429,6 +429,36 @@ export class SoundEngine {
     }
   }
 
+  /** Rich metallic bronze church/village Bell chime with harmonic overtones. */
+  playBellChime(volumeScale = 1.0) {
+    if (this.muted || this.masterVolume <= 0.01 || this.sfxVolume <= 0.01) return;
+    const v = Math.max(0.15, Math.min(1.0, volumeScale));
+    // Authentic bell partial ratios: hum (0.5x), prime (1.0x), minor 3rd (1.19x), fifth (1.5x), octave (2.0x), shimmer (2.76x)
+    const base = 493.88; // B4 bright bronze bell
+    this.playTone(base * 0.5, base * 0.498, 2.2, 'sine', 0.11 * v);
+    this.playTone(base, base * 0.997, 1.85, 'triangle', 0.14 * v);
+    this.playTone(base * 1.19, base * 1.186, 1.4, 'sine', 0.075 * v);
+    this.playTone(base * 1.5, base * 1.495, 1.1, 'sine', 0.065 * v);
+    this.playTone(base * 2.0, base * 1.992, 0.9, 'sine', 0.055 * v);
+    this.playTone(base * 2.76, base * 2.75, 0.45, 'sine', 0.035 * v);
+  }
+
+  /** Deep trembling rumble/roar when the Deep Dark Warden bursts out of Sculk Soil. */
+  playWardenRoar() {
+    if (this.muted || this.masterVolume <= 0.01 || this.sfxVolume <= 0.01) return;
+    this.playTone(92, 34, 1.4, 'sawtooth', 0.16);
+    this.playTone(58, 26, 1.65, 'triangle', 0.14);
+    this.playNoise(1.2, 180, 0.12, 'lowpass', 0.8, 65);
+  }
+
+  /** Wall-piercing Sonic Boom cyan blast sound. */
+  playSonicBoom() {
+    if (this.muted || this.masterVolume <= 0.01 || this.sfxVolume <= 0.01) return;
+    this.playTone(620, 72, 0.55, 'sawtooth', 0.13);
+    this.playTone(1480, 190, 0.42, 'sine', 0.1);
+    this.playNoise(0.55, 1100, 0.14, 'bandpass', 1.4, 220);
+  }
+
   tickAmbientAndMusic(
     dt: number,
     biome: BiomeType,
